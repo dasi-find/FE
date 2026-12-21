@@ -162,12 +162,32 @@ describe('SearchCardEditPage', () => {
     expect(mockedUpdateSearchCard).not.toHaveBeenCalled()
   })
 
+  it('수정한 카드의 이전 후보 목록과 상세만 캐시에서 제거한다', async () => {
+    const user = userEvent.setup()
+    mockedGetSearchCard.mockResolvedValue(searchCard)
+    const client = renderPage('/search-cards/12/edit')
+    client.setQueryData(['candidates', 12], { pages: [] })
+    client.setQueryData(['candidate', 301], { searchCardId: 12 })
+    client.setQueryData(['candidates', 13], { pages: [] })
+    client.setQueryData(['candidate', 302], { searchCardId: 13 })
+
+    await user.click(await screen.findByRole('button', { name: '변경사항 저장' }))
+    await screen.findByText('상세 화면')
+
+    expect(client.getQueryData(['candidates', 12])).toBeUndefined()
+    expect(client.getQueryData(['candidate', 301])).toBeUndefined()
+    expect(client.getQueryData(['candidates', 13])).toEqual({ pages: [] })
+    expect(client.getQueryData(['candidate', 302])).toEqual({ searchCardId: 13 })
+  })
+
   it.each(['분석', '수정'])('%s 실패 시 상세 캐시와 입력한 내용을 유지한다', async (step) => {
     const user = userEvent.setup()
     mockedGetSearchCard.mockResolvedValue(searchCard)
     if (step === '분석') mockedAnalyze.mockRejectedValueOnce(new Error('분석 실패'))
     else mockedUpdateSearchCard.mockRejectedValueOnce(new Error('저장 실패'))
     const client = renderPage('/search-cards/12/edit')
+    client.setQueryData(['candidates', 12], { pages: [] })
+    client.setQueryData(['candidate', 301], { searchCardId: 12 })
 
     const input = await screen.findByRole('textbox', { name: '물품명' })
     await user.clear(input)
@@ -179,6 +199,8 @@ describe('SearchCardEditPage', () => {
     expect(mockedUpdateSearchCard).toHaveBeenCalledTimes(step === '분석' ? 0 : 1)
     expect(mockedGetSearchCard).toHaveBeenCalledOnce()
     expect(client.getQueryData(['search-card', 12])).toEqual(searchCard)
+    expect(client.getQueryData(['candidates', 12])).toEqual({ pages: [] })
+    expect(client.getQueryData(['candidate', 301])).toEqual({ searchCardId: 12 })
   })
 
   it('수정 후 상세 재조회 실패 시 수정 응답으로 상세 캐시를 덮어쓰지 않는다', async () => {

@@ -243,11 +243,13 @@ describe('SearchCardDetailPage', () => {
     expect(mockedCloseSearchCard).toHaveBeenCalledTimes(2)
   })
 
-  it('종료된 수색카드를 확인 후 삭제하고 목록으로 이동한다', async () => {
+  it('종료된 수색카드를 삭제하면 해당 후보 캐시를 제거하고 목록으로 이동한다', async () => {
     const user = userEvent.setup()
     mockedGetSearchCard.mockResolvedValue({ ...searchCard, status: 'CLOSED' })
     mockedDeleteSearchCard.mockResolvedValue(null)
-    renderPage('/search-cards/12')
+    const client = renderPage('/search-cards/12')
+    client.setQueryData(['candidates', 12], { pages: [] })
+    client.setQueryData(['candidate', 301], { searchCardId: 12 })
 
     await user.click(await screen.findByRole('button', { name: '수색카드 삭제' }))
     expect(screen.getByRole('dialog', { name: '수색카드를 삭제할까요?' })).toBeInTheDocument()
@@ -255,6 +257,8 @@ describe('SearchCardDetailPage', () => {
 
     expect(await screen.findByText('수색카드 목록 화면')).toBeInTheDocument()
     expect(mockedDeleteSearchCard).toHaveBeenCalledWith(12)
+    expect(client.getQueryData(['candidates', 12])).toBeUndefined()
+    expect(client.getQueryData(['candidate', 301])).toBeUndefined()
   })
 
   it('수색카드 삭제 실패를 알리고 다시 시도할 수 있다', async () => {
@@ -300,7 +304,7 @@ describe('SearchCardDetailPage', () => {
 
 function renderPage(initialEntry: string, from?: string) {
   const queryClient = new QueryClient({
-    defaultOptions: { queries: { retry: false, gcTime: 0 } },
+    defaultOptions: { queries: { retry: false, gcTime: Infinity } },
   })
 
   render(
@@ -313,4 +317,5 @@ function renderPage(initialEntry: string, from?: string) {
       </MemoryRouter>
     </QueryClientProvider>,
   )
+  return queryClient
 }

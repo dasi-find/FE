@@ -4,6 +4,7 @@ import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom'
 
 import { BackLink } from '../app/router/BackLink'
+import { removeSearchCardCandidates } from '../features/candidate/api/candidateCache'
 import {
   closeSearchCard,
   deleteSearchCard,
@@ -134,6 +135,7 @@ function SearchCardDetailContent({ searchCard }: { searchCard: SearchCardDetail 
   const deleteMutation = useMutation({
     mutationFn: () => deleteSearchCard(searchCard.id),
     onSuccess: async () => {
+      removeSearchCardCandidates(queryClient, searchCard.id)
       queryClient.removeQueries({ queryKey: ['search-card', searchCard.id], exact: true })
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: ['search-cards'] }),
