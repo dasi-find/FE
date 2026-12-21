@@ -28,7 +28,7 @@ export function HomePage() {
       <section className="home-screen">
         <div className="home-content" data-tab-scroll>
           <header className="home-header">
-            <img src="/logo.svg" width="119" height="26" alt="다시찾음" />
+            <span className="app-name">다시찾음</span>
             {!empty && (
               <Link viewTransition to="/search-cards/new" state={fromHome}>
                 <Plus size={18} strokeWidth={2.5} aria-hidden="true" /> 새 수색
