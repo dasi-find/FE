@@ -1,6 +1,6 @@
-# 다시찾음 Frontend
+# Refind Frontend
 
-다시찾음의 사용자 웹 서비스입니다.
+Refind의 사용자 웹 서비스입니다.
 
 ## 기술 스택
 

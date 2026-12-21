@@ -98,6 +98,7 @@ describe('HomePage', () => {
       '/search-cards/new',
     )
     expect(screen.queryByRole('link', { name: '새 수색' })).not.toBeInTheDocument()
+    expect(screen.getByAltText('')).toHaveAttribute('src', '/refind-mark.svg')
   })
 
   it('미확인 후보 중 적합도가 가장 높은 후보를 먼저 보여준다', async () => {

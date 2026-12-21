@@ -28,7 +28,7 @@ export function HomePage() {
       <section className="home-screen">
         <div className="home-content" data-tab-scroll>
           <header className="home-header">
-            <span className="app-name">다시찾음</span>
+            <span className="app-name">Refind</span>
             {!empty && (
               <Link viewTransition to="/search-cards/new" state={fromHome}>
                 <Plus size={18} strokeWidth={2.5} aria-hidden="true" /> 새 수색
@@ -66,7 +66,7 @@ export function HomePage() {
                 <br />
                 수색을 시작할 수 있어요.
               </p>
-              <img src="/lost-items.webp" alt="" width="506" height="506" />
+              <img src="/refind-mark.svg" alt="" width="100" height="100" />
               <Link
                 viewTransition
                 className="primary-button"
