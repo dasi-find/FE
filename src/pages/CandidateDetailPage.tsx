@@ -135,22 +135,29 @@ export function CandidateDetailPage() {
                   {candidate.policeItem.foundPlace && (
                     <InfoRow label="습득 장소" value={candidate.policeItem.foundPlace} />
                   )}
-                  <InfoRow label="보관기관" value={candidate.policeItem.storagePlace} />
+                  <InfoRow
+                    label="보관기관"
+                    value={candidate.policeItem.storagePlace || '정보 없음'}
+                  />
                   {candidate.policeItem.description && (
                     <InfoRow label="설명" value={candidate.policeItem.description} />
                   )}
                   <InfoRow label="관리번호" value={candidate.policeItem.policeManagementNo} />
                 </dl>
-                {candidate.policeItem.originalUrl && (
-                  <a
-                    className="candidate-original-link"
-                    href={candidate.policeItem.originalUrl}
-                    target="_blank"
-                    rel="noreferrer"
-                  >
-                    경찰민원24에서 원문 확인 <ArrowUpRight size={19} aria-hidden="true" />
-                  </a>
-                )}
+                <a
+                  className="candidate-original-link"
+                  href={
+                    candidate.policeItem.originalUrl ||
+                    'https://minwon24.police.go.kr/cvlcpt/cvlcptAply.do?cvlcptId=MW-201'
+                  }
+                  target="_blank"
+                  rel="noreferrer"
+                >
+                  {candidate.policeItem.originalUrl
+                    ? '경찰민원24에서 원문 확인'
+                    : '경찰민원24에서 습득물 검색'}
+                  <ArrowUpRight size={19} aria-hidden="true" />
+                </a>
               </DetailSection>
 
               {candidate.reasons.length > 0 && (

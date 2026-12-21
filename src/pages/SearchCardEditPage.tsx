@@ -6,6 +6,7 @@ import { Link, useLocation, useParams } from 'react-router-dom'
 import { useBack } from '../app/router/useBack'
 import { BackLink } from '../app/router/BackLink'
 import { removeSearchCardCandidates } from '../features/candidate/api/candidateCache'
+import { startCandidateCheck, stopCandidateCheck } from '../features/candidate/api/candidateCheck'
 import {
   getSearchCard,
   requestSearchCardAnalysis,
@@ -126,13 +127,15 @@ function SearchCardEditForm({ searchCard }: { searchCard: SearchCardDetail }) {
       })
       return updateSearchCard(searchCard.id, { ...fields, material, analysisId })
     },
-    onSuccess: async () => {
+    onSuccess: async ({ rematchScheduled }) => {
+      stopCandidateCheck(queryClient, searchCard.id)
       removeSearchCardCandidates(queryClient, searchCard.id)
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: ['search-card', searchCard.id], exact: true }),
         queryClient.invalidateQueries({ queryKey: ['search-cards'] }),
         queryClient.invalidateQueries({ queryKey: ['home-summary'] }),
       ])
+      if (rematchScheduled) startCandidateCheck(queryClient, searchCard.id)
       back(`/search-cards/${searchCard.id}`, state)
     },
   })

@@ -1,13 +1,16 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { fireEvent, render, screen } from '@testing-library/react'
+import { act, fireEvent, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { getCandidates, type CandidateSummary } from '../features/candidate/api/candidateApi'
+import { startCandidateCheck } from '../features/candidate/api/candidateCheck'
+import { getSearchCard, type SearchCardDetail } from '../features/searchCard/api/searchCardApi'
 import { CandidateListPage } from './CandidateListPage'
 
 vi.mock('../features/candidate/api/candidateApi', () => ({ getCandidates: vi.fn() }))
+vi.mock('../features/searchCard/api/searchCardApi', () => ({ getSearchCard: vi.fn() }))
 
 const mockedGetCandidates = vi.mocked(getCandidates)
 
@@ -112,8 +115,55 @@ describe('CandidateListPage', () => {
     mockedGetCandidates.mockResolvedValue(pageOf([]))
     renderPage('/search-cards/12/candidates')
 
-    expect(await screen.findByText('아직 찾은 후보가 없어요.')).toBeInTheDocument()
+    expect(await screen.findByText('아직 표시할 후보가 없어요.')).toBeInTheDocument()
+    expect(getSearchCard).not.toHaveBeenCalled()
   })
+
+  it.each([0, 2000])(
+    '후보가 생기면 매칭 전 목록 응답이 %dms 걸려도 새 후보를 표시한다',
+    async (delay) => {
+      const client = new QueryClient()
+      const item: CandidateSummary = {
+        candidateId: 301,
+        rank: 1,
+        itemName: '남색 카드지갑',
+        color: '남색',
+        foundDate: '2026-08-18',
+        storagePlace: '분당경찰서',
+        imageUrl: null,
+        totalScore: 86,
+        isNew: true,
+        feedback: null,
+        reasons: [],
+      }
+      vi.mocked(getSearchCard).mockResolvedValue({
+        id: 12,
+        status: 'ACTIVE',
+        candidateCount: 1,
+      } as SearchCardDetail)
+      mockedGetCandidates
+        .mockImplementationOnce(
+          () => new Promise((resolve) => setTimeout(() => resolve(pageOf([])), delay)),
+        )
+        .mockResolvedValueOnce(pageOf([item]))
+      vi.useFakeTimers()
+      try {
+        startCandidateCheck(client, 12)
+        renderPage('/search-cards/12/candidates', undefined, client)
+        await act(async () => vi.advanceTimersByTimeAsync(100))
+        if (delay === 0) {
+          expect(screen.getByRole('status')).toHaveTextContent('비슷한 후보를 확인하고 있어요.')
+        } else {
+          expect(screen.getByLabelText('후보를 불러오는 중')).toBeInTheDocument()
+        }
+        await act(async () => vi.advanceTimersByTimeAsync(2100))
+        expect(screen.getByRole('heading', { name: '남색 카드지갑' })).toBeInTheDocument()
+        expect(mockedGetCandidates).toHaveBeenCalledTimes(2)
+      } finally {
+        vi.useRealTimers()
+      }
+    },
+  )
 
   it.each(['/search-cards', '/search-cards/12'])(
     '수색 화면에서 진입한 경우 %s로 돌아간다',
@@ -132,10 +182,12 @@ describe('CandidateListPage', () => {
   })
 })
 
-function renderPage(path: string, from?: string) {
-  const queryClient = new QueryClient({
-    defaultOptions: { queries: { retry: false, gcTime: 0 } },
-  })
+function renderPage(path: string, from?: string, client?: QueryClient) {
+  const queryClient =
+    client ??
+    new QueryClient({
+      defaultOptions: { queries: { retry: false, gcTime: 0 } },
+    })
   render(
     <QueryClientProvider client={queryClient}>
       <MemoryRouter initialEntries={[{ pathname: path, state: { from } }]}>
