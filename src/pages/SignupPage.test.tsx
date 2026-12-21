@@ -82,11 +82,21 @@ describe('SignupPage', () => {
   })
 
   it.each([
-    { from: undefined, destination: '가입 후 홈', verifiedEmail: 'hello@example.com' },
-    { from: '/search-cards/new', destination: '수색카드 등록', verifiedEmail: 'HELLO@example.com' },
+    {
+      name: '김민준',
+      from: undefined,
+      destination: '가입 후 홈',
+      verifiedEmail: 'hello@example.com',
+    },
+    {
+      name: 'blue곰7',
+      from: '/search-cards/new',
+      destination: '수색카드 등록',
+      verifiedEmail: 'HELLO@example.com',
+    },
   ])(
-    '이메일 인증 후 회원가입을 완료하면 $destination 화면으로 이동한다',
-    async ({ from, destination, verifiedEmail }) => {
+    '인증 후 이름에 $name 입력 시 가입을 완료하고 $destination 화면으로 이동한다',
+    async ({ name, from, destination, verifiedEmail }) => {
       const user = userEvent.setup()
       mockedSendEmailVerification.mockResolvedValue({
         verificationId: 'ev_request',
@@ -97,7 +107,7 @@ describe('SignupPage', () => {
         verifiedEmail,
       })
       mockedSignup.mockResolvedValue({
-        user: { id: 7, email: 'hello@example.com', name: '민준' },
+        user: { id: 7, email: 'hello@example.com', name },
         accessToken: 'signup-access-token',
         accessTokenExpiresInSeconds: 1800,
       })
@@ -119,7 +129,9 @@ describe('SignupPage', () => {
       await user.click(screen.getByRole('button', { name: '확인' }))
 
       expect(await screen.findByText('이메일 인증이 완료되었습니다.')).toBeInTheDocument()
-      await user.type(screen.getByLabelText('표시명'), '민준')
+      const nameInput = screen.getByRole('textbox', { name: '이름' })
+      expect(nameInput).toHaveAttribute('placeholder', '실명 또는 닉네임')
+      await user.type(nameInput, ` ${name} `)
       await user.type(screen.getByLabelText('비밀번호', { selector: 'input' }), 'password123')
       await user.type(screen.getByLabelText('비밀번호 확인'), 'password123')
       await user.click(screen.getByLabelText('[필수] 이용약관에 동의합니다.'))
@@ -131,7 +143,7 @@ describe('SignupPage', () => {
         email: 'hello@example.com',
         verificationToken: 'evt_token',
         password: 'password123',
-        name: '민준',
+        name,
         agreements: { terms: true, privacy: true, emailNotification: true },
       })
       expect(getAccessToken()).toBe('signup-access-token')

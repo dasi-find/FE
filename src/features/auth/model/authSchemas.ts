@@ -13,15 +13,17 @@ export const loginSchema = z.object({
 
 export type LoginFormValues = z.infer<typeof loginSchema>
 
+export const nameSchema = z
+  .string()
+  .trim()
+  .min(1, '실명 또는 닉네임을 입력해 주세요.')
+  .max(50, '이름은 50자 이하로 입력해 주세요.')
+
 export const signupSchema = z
   .object({
     email: emailSchema,
     verificationCode: z.string().regex(/^\d{6}$/, '인증번호 6자리를 입력해 주세요.'),
-    name: z
-      .string()
-      .trim()
-      .min(2, '표시명은 2자 이상 입력해 주세요.')
-      .max(50, '표시명은 50자 이하로 입력해 주세요.'),
+    name: nameSchema,
     password: z.string().min(8, '비밀번호는 8자 이상 입력해 주세요.'),
     passwordConfirm: z.string().min(1, '비밀번호를 한 번 더 입력해 주세요.'),
     terms: z.boolean().refine(Boolean, '이용약관 동의가 필요합니다.'),

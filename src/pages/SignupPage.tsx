@@ -151,7 +151,7 @@ export function SignupPage() {
         email,
         verificationToken: verification.verificationToken,
         password: values.password,
-        name: values.name.trim(),
+        name: values.name,
         agreements: {
           terms: values.terms,
           privacy: values.privacy,
@@ -241,10 +241,10 @@ export function SignupPage() {
 
         <AuthField
           id="signup-name"
-          label="표시명"
+          label="이름"
           type="text"
           autoComplete="nickname"
-          placeholder="서비스에서 사용할 이름"
+          placeholder="실명 또는 닉네임"
           error={errors.name?.message}
           {...register('name')}
         />
