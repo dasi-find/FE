@@ -60,10 +60,10 @@ export type SearchCardSummary = {
   id: number
   itemName: string
   status: SearchCardStatus
-  imageUrl: string | null
+  imageUrl?: string | null
   lostDate: string
   lostPlaceName: string
-  unreadCandidateCount: number
+  unreadCandidateCount?: number
   bestCandidateScore: number | null
   searchExpiresAt: string | null
 }
@@ -72,7 +72,8 @@ export type SearchCardDetail = {
   id: number
   itemName: string
   status: SearchCardStatus
-  imageUrls: string[]
+  images?: Array<{ id: number; imageUrl: string; imageType: SearchCardImageType }>
+  imageUrls?: string[]
   category: string
   colors: string[]
   brand: string | null
@@ -82,23 +83,20 @@ export type SearchCardDetail = {
   lostStartTime: string | null
   lostEndTime: string | null
   lostLocation: LostLocationPayload
-  analysis: SearchCardAnalysis | null
+  analysis:
+    (Pick<SearchCardAnalysis, 'features' | 'modelVersion'> & Partial<SearchCardAnalysis>) | null
   searchExpiresAt: string | null
-  unreadCandidateCount: number
+  candidateCount?: number
+  unreadCandidateCount?: number
   bestCandidateScore: number | null
 }
 
-export type UpdateSearchCardRequest = {
-  category: string
-  itemName: string
-  color: string[]
-  brand: string | null
-  material: string | null
-  featureDescription: string | null
-  lostDate: string
-  lostStartTime: string | null
-  lostEndTime: string | null
-  lostLocation: LostLocationPayload
+export type UpdateSearchCardRequest = Omit<CreateSearchCardRequest, 'imageIds'>
+
+export type UpdatedSearchCard = {
+  searchCardId: number
+  status: SearchCardStatus
+  rematchScheduled: boolean
 }
 
 export type ClosedSearchCard = {
@@ -107,11 +105,8 @@ export type ClosedSearchCard = {
   closedAt: string
 }
 
-export type FoundSearchCard = {
-  searchCardId: number
-  status: 'FOUND'
-  foundAt: string
-}
+export type FoundSearchCard = Omit<ClosedSearchCard, 'status'> & { status: 'FOUND' }
+export type FoundReason = 'FOUND_BY_RECOMMENDATION' | 'FOUND_OTHER_WAY'
 
 export type SearchCardListFilter = 'ALL' | 'ACTIVE' | 'FOUND' | 'CLOSED' | 'EXPIRED'
 
@@ -185,7 +180,7 @@ export async function getSearchCard(searchCardId: number) {
 }
 
 export async function updateSearchCard(searchCardId: number, request: UpdateSearchCardRequest) {
-  const { data } = await httpClient.patch<ApiResponse<SearchCardDetail>>(
+  const { data } = await httpClient.patch<ApiResponse<UpdatedSearchCard>>(
     `/v1/search-cards/${searchCardId}`,
     request,
   )
@@ -193,15 +188,17 @@ export async function updateSearchCard(searchCardId: number, request: UpdateSear
 }
 
 export async function closeSearchCard(searchCardId: number) {
-  const { data } = await httpClient.patch<ApiResponse<ClosedSearchCard>>(
+  const { data } = await httpClient.post<ApiResponse<ClosedSearchCard>>(
     `/v1/search-cards/${searchCardId}/close`,
+    { status: 'CLOSED', reason: 'SEARCH_STOPPED' },
   )
   return data.result
 }
 
-export async function markSearchCardFound(searchCardId: number) {
-  const { data } = await httpClient.patch<ApiResponse<FoundSearchCard>>(
-    `/v1/search-cards/${searchCardId}/found`,
+export async function markSearchCardFound(searchCardId: number, reason: FoundReason) {
+  const { data } = await httpClient.post<ApiResponse<FoundSearchCard>>(
+    `/v1/search-cards/${searchCardId}/close`,
+    { status: 'FOUND', reason },
   )
   return data.result
 }

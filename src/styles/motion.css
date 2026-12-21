@@ -1,0 +1,161 @@
+/* Scale is independent of the transforms used for switches and sheets. */
+:where(button:enabled, a[href], summary, label:has(input[type='file'])) {
+  transition:
+    scale 240ms cubic-bezier(0.18, 0.9, 0.28, 1.24),
+    opacity 170ms var(--ease),
+    background-color 180ms var(--ease);
+}
+:is(button:enabled, a[href], summary, label:has(input[type='file'])):active {
+  scale: 0.967;
+  opacity: 0.74;
+  transition-duration: 70ms;
+}
+.home-nav-item:active .home-nav-icon {
+  scale: 0.88;
+}
+.home-nav-icon {
+  transition: scale 0.28s cubic-bezier(0.2, 0.9, 0.28, 1.5);
+}
+
+::view-transition-group(root) {
+  animation-duration: 0s;
+}
+::view-transition-old(root),
+::view-transition-new(root) {
+  animation: none;
+  mix-blend-mode: normal;
+}
+::view-transition-group(app-screen) {
+  overflow: clip;
+  border-radius: var(--screen-radius);
+  animation-duration: 0.34s;
+  animation-timing-function: var(--ease);
+}
+::view-transition-new(app-screen),
+::view-transition-old(app-screen) {
+  mix-blend-mode: normal;
+  animation-duration: inherit;
+  animation-timing-function: var(--ease);
+  animation-fill-mode: both;
+}
+:root[data-motion='push']::view-transition-new(app-screen) {
+  animation-name: slide-in;
+}
+:root[data-motion='push']::view-transition-old(app-screen) {
+  animation-name: recede;
+}
+:root[data-motion='back']::view-transition-old(app-screen) {
+  animation-name: slide-out;
+  z-index: 1;
+}
+:root[data-motion='back']::view-transition-new(app-screen) {
+  animation-name: advance;
+}
+:root[data-motion='present']::view-transition-new(app-screen) {
+  animation-name: raise-sheet;
+}
+:root[data-motion='present']::view-transition-old(app-screen) {
+  animation-name: dim-screen;
+}
+:root[data-motion='dismiss']::view-transition-old(app-screen) {
+  animation-name: lower-sheet;
+  z-index: 1;
+}
+:root[data-motion='dismiss']::view-transition-new(app-screen) {
+  animation-name: restore-screen;
+}
+:root[data-motion='tab']::view-transition-group(app-screen) {
+  animation-duration: 0.15s;
+}
+:root[data-motion='tab']::view-transition-old(app-screen) {
+  animation-name: none;
+}
+:root[data-motion='tab']::view-transition-new(app-screen) {
+  animation-name: tab-in;
+}
+.nav-highlight {
+  view-transition-name: tab-indicator;
+}
+::view-transition-group(tab-indicator) {
+  z-index: 1;
+  animation-duration: 0.28s;
+  animation-timing-function: cubic-bezier(0.2, 0.82, 0.23, 1.06);
+  mix-blend-mode: multiply;
+}
+:root:not([data-motion='tab'])::view-transition-group(tab-indicator) {
+  display: none;
+}
+@keyframes slide-in {
+  from {
+    transform: translateX(100%);
+    box-shadow: -4px 0 28px #0b1e381f;
+  }
+}
+@keyframes slide-out {
+  to {
+    transform: translateX(100%);
+    box-shadow: -4px 0 28px #0b1e381f;
+  }
+}
+@keyframes recede {
+  to {
+    transform: translateX(-25%);
+    filter: brightness(0.86);
+  }
+}
+@keyframes advance {
+  from {
+    transform: translateX(-25%);
+    filter: brightness(0.86);
+  }
+}
+@keyframes raise-sheet {
+  from {
+    transform: translateY(100%);
+    border-radius: 26px;
+  }
+}
+@keyframes lower-sheet {
+  to {
+    transform: translateY(100%);
+    border-radius: 26px;
+  }
+}
+@keyframes dim-screen {
+  to {
+    transform: scale(0.96);
+    filter: brightness(0.8);
+    border-radius: 24px;
+  }
+}
+@keyframes restore-screen {
+  from {
+    transform: scale(0.96);
+    filter: brightness(0.8);
+    border-radius: 24px;
+  }
+}
+@keyframes tab-in {
+  from {
+    opacity: 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0s !important;
+    scroll-behavior: auto !important;
+  }
+  :is(button:enabled, a[href], summary, label:has(input[type='file'])):active,
+  .home-nav-item:active .home-nav-icon {
+    scale: 1;
+  }
+  ::view-transition-group(*),
+  ::view-transition-old(*),
+  ::view-transition-new(*) {
+    animation: none !important;
+  }
+}

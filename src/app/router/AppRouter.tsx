@@ -1,6 +1,7 @@
 import { lazy, Suspense } from 'react'
 import { createBrowserRouter, RouterProvider } from 'react-router-dom'
 
+import { MobileLayout } from './MobileLayout'
 import { ProtectedRoute } from '../../features/auth/components/ProtectedRoute'
 
 const CandidateDetailPage = lazy(() =>
@@ -58,82 +59,87 @@ const SearchCardEditPage = lazy(() =>
 )
 
 const router = createBrowserRouter([
-  { path: '/', element: <LandingPage /> },
-  { path: '/login', element: <LoginPage /> },
-  { path: '/signup', element: <SignupPage /> },
   {
-    path: '/home',
-    element: (
-      <ProtectedRoute>
-        <HomePage />
-      </ProtectedRoute>
-    ),
+    element: <MobileLayout />,
+    children: [
+      { path: '/', element: <LandingPage /> },
+      { path: '/login', element: <LoginPage /> },
+      { path: '/signup', element: <SignupPage /> },
+      {
+        path: '/home',
+        element: (
+          <ProtectedRoute>
+            <HomePage />
+          </ProtectedRoute>
+        ),
+      },
+      {
+        path: '/profile',
+        element: (
+          <ProtectedRoute>
+            <ProfilePage />
+          </ProtectedRoute>
+        ),
+      },
+      {
+        path: '/notifications',
+        element: (
+          <ProtectedRoute>
+            <NotificationListPage />
+          </ProtectedRoute>
+        ),
+      },
+      {
+        path: '/search-cards',
+        element: (
+          <ProtectedRoute>
+            <SearchCardListPage />
+          </ProtectedRoute>
+        ),
+      },
+      {
+        path: '/search-cards/new',
+        element: (
+          <ProtectedRoute>
+            <NewSearchCardPage />
+          </ProtectedRoute>
+        ),
+      },
+      {
+        path: '/search-cards/:searchCardId',
+        element: (
+          <ProtectedRoute>
+            <SearchCardDetailPage />
+          </ProtectedRoute>
+        ),
+      },
+      {
+        path: '/search-cards/:searchCardId/edit',
+        element: (
+          <ProtectedRoute>
+            <SearchCardEditPage />
+          </ProtectedRoute>
+        ),
+      },
+      {
+        path: '/search-cards/:searchCardId/candidates',
+        element: (
+          <ProtectedRoute>
+            <CandidateListPage />
+          </ProtectedRoute>
+        ),
+      },
+      {
+        path: '/candidates/:candidateId',
+        element: (
+          <ProtectedRoute>
+            <CandidateDetailPage />
+          </ProtectedRoute>
+        ),
+      },
+      { path: '*', element: <NotFoundPage /> },
+    ],
   },
-  {
-    path: '/profile',
-    element: (
-      <ProtectedRoute>
-        <ProfilePage />
-      </ProtectedRoute>
-    ),
-  },
-  {
-    path: '/notifications',
-    element: (
-      <ProtectedRoute>
-        <NotificationListPage />
-      </ProtectedRoute>
-    ),
-  },
-  {
-    path: '/search-cards',
-    element: (
-      <ProtectedRoute>
-        <SearchCardListPage />
-      </ProtectedRoute>
-    ),
-  },
-  {
-    path: '/search-cards/new',
-    element: (
-      <ProtectedRoute>
-        <NewSearchCardPage />
-      </ProtectedRoute>
-    ),
-  },
-  {
-    path: '/search-cards/:searchCardId',
-    element: (
-      <ProtectedRoute>
-        <SearchCardDetailPage />
-      </ProtectedRoute>
-    ),
-  },
-  {
-    path: '/search-cards/:searchCardId/edit',
-    element: (
-      <ProtectedRoute>
-        <SearchCardEditPage />
-      </ProtectedRoute>
-    ),
-  },
-  {
-    path: '/search-cards/:searchCardId/candidates',
-    element: (
-      <ProtectedRoute>
-        <CandidateListPage />
-      </ProtectedRoute>
-    ),
-  },
-  {
-    path: '/candidates/:candidateId',
-    element: (
-      <ProtectedRoute>
-        <CandidateDetailPage />
-      </ProtectedRoute>
-    ),
-  },
-  { path: '*', element: <NotFoundPage /> },
 ])
 
 export function AppRouter() {

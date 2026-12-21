@@ -6,6 +6,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import {
   getNotifications,
+  getUnreadNotificationCount,
   markAllNotificationsRead,
   markNotificationRead,
 } from '../features/notification/api/notificationApi'
@@ -13,10 +14,12 @@ import { NotificationListPage } from './NotificationListPage'
 
 vi.mock('../features/notification/api/notificationApi', () => ({
   getNotifications: vi.fn(),
+  getUnreadNotificationCount: vi.fn(),
   markAllNotificationsRead: vi.fn(),
   markNotificationRead: vi.fn(),
 }))
 
+const mockedGetUnreadCount = vi.mocked(getUnreadNotificationCount)
 const mockedGetNotifications = vi.mocked(getNotifications)
 const mockedMarkAllNotificationsRead = vi.mocked(markAllNotificationsRead)
 const mockedMarkNotificationRead = vi.mocked(markNotificationRead)
@@ -24,37 +27,92 @@ const mockedMarkNotificationRead = vi.mocked(markNotificationRead)
 describe('NotificationListPage', () => {
   beforeEach(() => {
     mockedGetNotifications.mockReset()
+    mockedGetUnreadCount.mockReset().mockResolvedValue({ unreadCount: 3 })
     mockedMarkAllNotificationsRead.mockReset()
     mockedMarkNotificationRead.mockReset()
   })
 
   it('알림과 안 읽은 개수를 표시하고 관련 화면으로 연결한다', async () => {
-    mockedGetNotifications.mockImplementation(async (request) =>
-      request?.size === 1 ? unreadCountPage(3) : populatedPage(),
-    )
+    mockedGetNotifications.mockResolvedValue(populatedPage())
     renderPage()
 
     expect(
       await screen.findByRole('heading', { name: '새로운 후보가 있어요.' }),
     ).toBeInTheDocument()
     expect(screen.getByLabelText('안 읽은 알림 3개')).toHaveTextContent('3')
+    expect(screen.getByRole('button', { name: '안 읽음' })).toHaveAccessibleDescription(
+      '안 읽은 알림 3개',
+    )
     expect(screen.getByLabelText('안 읽은 알림')).toBeInTheDocument()
     expect(screen.getByText('새로운 후보가 있어요.').closest('a')).toHaveAttribute(
       'href',
       '/candidates/301',
     )
     expect(screen.getByRole('link', { name: '알림' })).toHaveAttribute('aria-current', 'page')
+    expect(screen.getByRole('link', { name: '홈' })).toHaveAttribute('href', '/home')
+    expect(screen.getByRole('button', { name: '전체' })).toHaveAttribute('aria-pressed', 'true')
+  })
+
+  it.each(['SEARCH_EXPIRING', 'SEARCH_EXPIRED'] as const)(
+    '%s 알림에서 참조한 수색카드로 연결한다',
+    async (type) => {
+      const page = populatedPage()
+      mockedGetNotifications.mockResolvedValue({
+        ...page,
+        content: [
+          {
+            ...page.content[0],
+            id: 8,
+            type,
+            title: '수색 기한 안내',
+            referenceType: 'SEARCH_CARD',
+            referenceId: 12,
+          },
+        ],
+      })
+      renderPage()
+      expect(await screen.findByRole('link', { name: /수색 기한 안내/ })).toHaveAttribute(
+        'href',
+        '/search-cards/12',
+      )
+    },
+  )
+
+  it('시스템 알림은 읽음만 처리하고 참조가 잘못된 알림은 이동하지 않는다', async () => {
+    const user = userEvent.setup()
+    const page = populatedPage()
+    mockedGetNotifications.mockResolvedValue({
+      ...page,
+      content: [
+        {
+          ...page.content[0],
+          id: 9,
+          type: 'SYSTEM',
+          title: '점검 안내',
+          referenceType: null,
+          referenceId: null,
+        },
+        { ...page.content[0], id: 8, type: 'SEARCH_EXPIRING', title: '잘못된 참조', isRead: true },
+      ],
+    })
+    mockedMarkNotificationRead.mockResolvedValue({ notificationId: 9, isRead: true })
+    renderPage()
+    const system = await screen.findByRole('button', { name: /점검 안내/ })
+    expect(screen.getByText('잘못된 참조').closest('a')).toBeNull()
+    await user.click(system)
+    expect(mockedMarkNotificationRead).toHaveBeenCalledWith(9)
+    expect(screen.getByText('서비스 안내')).toBeInTheDocument()
+    expect(screen.queryByText('후보 상세 화면')).not.toBeInTheDocument()
   })
 
   it('안 읽음 필터와 다음 페이지 이동을 지원한다', async () => {
     const user = userEvent.setup()
-    mockedGetNotifications.mockImplementation(async (request) =>
-      request?.size === 1 ? unreadCountPage(3) : populatedPage(),
-    )
+    mockedGetNotifications.mockResolvedValue(populatedPage())
     renderPage()
 
     await screen.findByText('새로운 후보가 있어요.')
     await user.click(screen.getByRole('button', { name: '안 읽음' }))
+    expect(screen.getByRole('button', { name: '안 읽음' })).toHaveAttribute('aria-pressed', 'true')
     await waitFor(() =>
       expect(mockedGetNotifications).toHaveBeenCalledWith({ filter: 'UNREAD', page: 0 }),
     )
@@ -66,11 +124,26 @@ describe('NotificationListPage', () => {
     expect(screen.getByText('2페이지')).toBeInTheDocument()
   })
 
+  it('안 읽은 알림이 없으면 필터와 빈 목록 상태를 유지한다', async () => {
+    const user = userEvent.setup()
+    mockedGetUnreadCount.mockResolvedValue({ unreadCount: 0 })
+    mockedGetNotifications.mockResolvedValue({
+      ...populatedPage(),
+      content: [],
+      totalElements: 0,
+      hasNext: false,
+    })
+    renderPage()
+    await user.click(screen.getByRole('button', { name: '안 읽음' }))
+    expect(await screen.findByText('안 읽은 알림이 없어요.')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '모두 읽음' })).toBeDisabled()
+    expect(screen.queryByRole('navigation', { name: '알림 페이지' })).not.toBeInTheDocument()
+  })
+
   it('조회 실패 후 다시 시도할 수 있다', async () => {
     const user = userEvent.setup()
     let listRequestCount = 0
-    mockedGetNotifications.mockImplementation(async (request) => {
-      if (request?.size === 1) return unreadCountPage(0)
+    mockedGetNotifications.mockImplementation(async () => {
       listRequestCount += 1
       if (listRequestCount === 1) throw new Error('조회 실패')
       return populatedPage()
@@ -85,13 +158,10 @@ describe('NotificationListPage', () => {
 
   it('안 읽은 알림을 읽음 처리한 뒤 관련 후보로 이동한다', async () => {
     const user = userEvent.setup()
-    mockedGetNotifications.mockImplementation(async (request) =>
-      request?.size === 1 ? unreadCountPage(1) : populatedPage(),
-    )
+    mockedGetNotifications.mockResolvedValue(populatedPage())
     mockedMarkNotificationRead.mockResolvedValue({
       notificationId: 7,
       isRead: true,
-      readAt: '2026-09-02T10:00:00',
     })
     renderPage()
 
@@ -103,13 +173,10 @@ describe('NotificationListPage', () => {
 
   it('개별 읽음 처리 실패 후 알림을 다시 눌러 재시도할 수 있다', async () => {
     const user = userEvent.setup()
-    mockedGetNotifications.mockImplementation(async (request) =>
-      request?.size === 1 ? unreadCountPage(1) : populatedPage(),
-    )
+    mockedGetNotifications.mockResolvedValue(populatedPage())
     mockedMarkNotificationRead.mockRejectedValueOnce(new Error('읽음 실패')).mockResolvedValueOnce({
       notificationId: 7,
       isRead: true,
-      readAt: '2026-09-02T10:00:00',
     })
     renderPage()
 
@@ -125,13 +192,13 @@ describe('NotificationListPage', () => {
   it('전체 알림을 읽음 처리하고 배지를 갱신한다', async () => {
     const user = userEvent.setup()
     let hasUnread = true
-    mockedGetNotifications.mockImplementation(async (request) => {
-      if (request?.size === 1) return unreadCountPage(hasUnread ? 3 : 0)
+    mockedGetUnreadCount.mockImplementation(async () => ({ unreadCount: hasUnread ? 3 : 0 }))
+    mockedGetNotifications.mockImplementation(async () => {
       return hasUnread ? populatedPage() : { ...populatedPage(), content: [] }
     })
     mockedMarkAllNotificationsRead.mockImplementation(async () => {
       hasUnread = false
-      return { readCount: 3, readAt: '2026-09-02T10:00:00' }
+      return { updatedCount: 3 }
     })
     renderPage()
 
@@ -164,29 +231,19 @@ function populatedPage() {
   return {
     content: [
       {
-        notificationId: 7,
+        id: 7,
         type: 'NEW_CANDIDATE' as const,
         title: '새로운 후보가 있어요.',
         message: '남색 카드지갑과 비슷한 습득물이 등록됐어요.',
         isRead: false,
         createdAt: '2026-09-02T09:30:00',
-        searchCardId: 12,
-        candidateId: 301,
+        referenceType: 'CANDIDATE' as const,
+        referenceId: 301,
       },
     ],
     page: 0,
-    size: 10,
-    totalElements: 11,
+    size: 20,
+    totalElements: 21,
     hasNext: true,
-  }
-}
-
-function unreadCountPage(totalElements: number) {
-  return {
-    content: [],
-    page: 0,
-    size: 1,
-    totalElements,
-    hasNext: totalElements > 1,
   }
 }

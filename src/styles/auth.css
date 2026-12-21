@@ -1,0 +1,383 @@
+.auth-screen {
+  background: var(--surface);
+}
+
+.auth-topbar {
+  display: grid;
+  flex: none;
+  grid-template-columns: 44px 1fr 44px;
+  place-items: center;
+  min-height: 56px;
+  padding-inline: calc(var(--gutter) - 12px);
+}
+
+.auth-back,
+.auth-brand,
+.auth-reveal {
+  display: grid;
+  min-width: 44px;
+  min-height: 44px;
+  place-items: center;
+  color: var(--blue);
+}
+
+.profile-header {
+  padding: 22px var(--gutter) 14px;
+}
+.profile-header h1 {
+  font-size: 32px;
+  line-height: 44px;
+}
+
+.auth-content {
+  padding: 18px var(--gutter) 24px;
+}
+
+.auth-content:has(#login-email) {
+  padding-top: clamp(40px, 11svh, 108px);
+}
+
+.auth-content h1 {
+  font-size: 32px;
+  letter-spacing: -0.045em;
+  line-height: 1.22;
+}
+
+.auth-content > p {
+  margin: 8px 0 26px;
+  color: var(--secondary);
+  font-size: 15px;
+}
+
+.auth-form,
+.auth-field,
+.profile-form,
+.profile-content {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 18px;
+}
+
+.auth-field {
+  gap: 7px;
+}
+
+.auth-field > label,
+.auth-agreements legend {
+  font-size: 14px;
+  font-weight: 650;
+}
+
+.auth-control {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 52px;
+  padding-inline: 15px 4px;
+  border-radius: 14px;
+  background: var(--background);
+  transition: box-shadow 160ms var(--ease);
+}
+
+.auth-control:focus-within {
+  box-shadow: inset 0 0 0 1.5px var(--blue);
+}
+
+.auth-control input,
+.profile-row input {
+  flex: 1;
+  min-width: 0;
+  min-height: 44px;
+  padding: 0;
+  border: 0;
+  color: var(--ink);
+  background: transparent;
+  font-size: 16px;
+  caret-color: var(--blue);
+}
+
+.auth-control input {
+  padding-right: 8px;
+  outline: none;
+}
+
+.auth-control input:read-only,
+.auth-reveal,
+.profile-row input:read-only {
+  color: var(--secondary);
+}
+
+.auth-reveal {
+  margin-right: 2px;
+  border: 0;
+  background: transparent;
+}
+
+.auth-inline-button {
+  flex: none;
+  min-height: 44px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 11px;
+  color: var(--blue);
+  background: var(--surface);
+  font-size: 14px;
+  font-weight: 650;
+}
+
+.auth-timer,
+.auth-verified {
+  flex: none;
+  margin-right: 8px;
+  color: var(--blue);
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+}
+
+.auth-field-error,
+.auth-alert,
+.auth-help,
+.auth-success,
+.profile-field-error,
+.profile-logout-error,
+.profile-submit-message {
+  font-size: 14px;
+  line-height: 1.45;
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+}
+
+.auth-help,
+.auth-success {
+  margin-top: -10px;
+  color: var(--secondary);
+}
+
+.auth-success,
+.profile-submit-message {
+  color: var(--blue);
+}
+
+.auth-field-error,
+.auth-alert,
+.profile-field-error,
+.profile-logout-error,
+.profile-submit-message.is-error {
+  color: #c8302a;
+}
+
+.auth-agreements {
+  min-width: 0;
+  margin: 0;
+  padding: 4px 0 0;
+  border: 0;
+}
+
+.auth-agreements legend {
+  padding: 0;
+}
+
+.auth-agreements label {
+  display: flex;
+  min-height: 44px;
+  align-items: center;
+  gap: 10px;
+  font-size: 14px;
+  word-break: keep-all;
+  cursor: pointer;
+}
+
+.auth-agreements input {
+  flex: none;
+  width: 21px;
+  height: 21px;
+  margin: 0;
+  accent-color: var(--blue);
+}
+
+.auth-submit,
+.profile-submit,
+.profile-state button,
+.profile-logout {
+  min-height: 54px;
+  margin-top: 6px;
+  border: 0;
+  border-radius: 15px;
+  background: var(--blue);
+  color: white;
+  font-size: 17px;
+  font-weight: 650;
+}
+
+.auth-switch {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: 6px;
+  margin-top: -8px;
+  color: var(--secondary);
+  font-size: 14px;
+}
+
+.auth-switch a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  color: var(--blue);
+  font-weight: 650;
+  text-decoration: none;
+}
+
+.profile-screen {
+  background: var(--background);
+}
+
+.profile-content {
+  flex: 1 0 auto;
+  align-content: start;
+  padding: 18px var(--gutter) 28px;
+}
+
+.profile-identity {
+  display: grid;
+  justify-items: center;
+  gap: 12px;
+  margin-bottom: 10px;
+  text-align: center;
+}
+
+.profile-identity span {
+  display: grid;
+  width: 82px;
+  height: 82px;
+  place-items: center;
+  border-radius: 50%;
+  color: white;
+  background: linear-gradient(165deg, #59a8ff, var(--blue));
+  font-size: 34px;
+  font-weight: 600;
+}
+
+.profile-identity strong {
+  font-size: 24px;
+  overflow-wrap: anywhere;
+}
+
+.profile-group,
+.profile-loading span,
+.profile-state {
+  padding-inline: 16px;
+  border-radius: 18px;
+  background: var(--surface);
+}
+
+.profile-row,
+.profile-toggle {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 56px;
+}
+
+.profile-row:not(:first-child) {
+  border-top: 1px solid var(--separator);
+}
+
+.profile-row span,
+.profile-toggle strong {
+  font-weight: 550;
+}
+
+.profile-row input {
+  text-align: right;
+  text-overflow: ellipsis;
+}
+
+.profile-row svg,
+.profile-toggle svg {
+  flex: none;
+  color: var(--blue);
+}
+
+.profile-row:has(input:read-only) svg {
+  color: var(--secondary);
+}
+
+.profile-field-error {
+  display: block;
+  padding-bottom: 12px;
+}
+
+.profile-toggle {
+  padding-block: 16px;
+  cursor: pointer;
+}
+
+.profile-toggle small {
+  display: block;
+  margin-top: 4px;
+  color: var(--secondary);
+  font-size: 13px;
+  word-break: keep-all;
+}
+
+.profile-toggle input {
+  appearance: none;
+  flex: none;
+  width: 51px;
+  height: 31px;
+  margin: 0 0 0 auto;
+  padding: 2px;
+  border: 0;
+  border-radius: 16px;
+  background: #d7d8de;
+  transition: background-color 180ms var(--ease);
+  cursor: pointer;
+}
+
+.profile-toggle input::before {
+  content: '';
+  display: block;
+  width: 27px;
+  height: 27px;
+  border-radius: 50%;
+  background: white;
+  box-shadow: 0 1px 4px rgb(0 0 0 / 20%);
+  transition: transform 200ms var(--ease);
+}
+
+.profile-toggle input:checked {
+  background: var(--blue);
+}
+
+.profile-toggle input:checked::before {
+  transform: translateX(20px);
+}
+
+.profile-logout {
+  margin-top: 0;
+  color: #c8302a;
+  background: var(--surface);
+  font-weight: 500;
+}
+
+.profile-loading {
+  display: grid;
+  gap: 18px;
+}
+
+.profile-loading span {
+  min-height: 78px;
+}
+
+.profile-state {
+  display: grid;
+  gap: 10px;
+  padding-block: 24px;
+  text-align: center;
+}
+
+.profile-state p {
+  color: var(--secondary);
+  font-size: 15px;
+}

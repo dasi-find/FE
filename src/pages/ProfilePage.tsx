@@ -1,10 +1,12 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { Bell, LockKeyhole, Pencil } from 'lucide-react'
 import { useState, type FormEvent } from 'react'
-import { Link, useNavigate } from 'react-router-dom'
+import { useNavigate } from 'react-router-dom'
 
 import { clearAccessToken } from '../api/accessTokenStore'
 import { logout } from '../features/auth/api/authApi'
 import { updateCurrentUser } from '../features/auth/model/authSessionStore'
+import { HomeBottomNavigation } from '../features/home/components/HomeBottomNavigation'
 import {
   getMyProfile,
   updateMyProfile,
@@ -23,7 +25,7 @@ export function ProfilePage() {
     onSuccess: () => {
       clearAccessToken()
       queryClient.clear()
-      navigate('/login', { replace: true })
+      navigate('/login', { replace: true, viewTransition: true })
     },
   })
 
@@ -31,20 +33,10 @@ export function ProfilePage() {
     <main className="profile-shell">
       <section className="profile-screen">
         <header className="profile-header">
-          <Link to="/home" aria-label="홈으로 돌아가기">
-            ‹
-          </Link>
-          <strong>내 정보</strong>
-          <span />
+          <h1>내 정보</h1>
         </header>
 
         <div className="profile-content">
-          <div className="profile-intro">
-            <span aria-hidden="true">ME</span>
-            <p>ACCOUNT</p>
-            <h1>내 정보를 관리해요.</h1>
-          </div>
-
           {profileQuery.isPending && (
             <div className="profile-loading" aria-label="내 정보를 불러오는 중" aria-busy="true">
               <span />
@@ -86,6 +78,7 @@ export function ProfilePage() {
             </>
           )}
         </div>
+        <HomeBottomNavigation active="profile" />
       </section>
     </main>
   )
@@ -124,37 +117,47 @@ function ProfileForm({ profile }: { profile: UserProfile }) {
 
   return (
     <form className="profile-form" onSubmit={submit}>
-      <label>
-        <span>이메일</span>
-        <input type="email" value={profile.email} readOnly />
-        <small>이메일은 현재 변경할 수 없어요.</small>
-      </label>
+      <div className="profile-identity">
+        <span aria-hidden="true">{Array.from(profile.name)[0]}</span>
+        <strong>{profile.name}</strong>
+      </div>
 
-      <label>
-        <span>표시명</span>
-        <input
-          type="text"
-          value={name}
-          maxLength={50}
-          aria-invalid={Boolean(nameError)}
-          aria-describedby={nameError ? 'profile-name-error' : undefined}
-          onChange={(event) => {
-            setName(event.target.value)
-            setNameError('')
-            updateMutation.reset()
-          }}
-        />
+      <div className="profile-group">
+        <label className="profile-row">
+          <span>표시명</span>
+          <input
+            type="text"
+            autoComplete="nickname"
+            value={name}
+            maxLength={50}
+            aria-invalid={Boolean(nameError)}
+            aria-describedby={nameError ? 'profile-name-error' : undefined}
+            onChange={(event) => {
+              setName(event.target.value)
+              setNameError('')
+              updateMutation.reset()
+            }}
+          />
+          <Pencil size={16} aria-hidden="true" />
+        </label>
         {nameError && (
-          <small id="profile-name-error" className="profile-field-error">
+          <small id="profile-name-error" className="profile-field-error" role="alert">
             {nameError}
           </small>
         )}
-      </label>
 
-      <label className="profile-toggle" id="notification-settings">
+        <label className="profile-row">
+          <span>이메일</span>
+          <input type="email" value={profile.email} readOnly />
+          <LockKeyhole size={16} aria-hidden="true" />
+        </label>
+      </div>
+
+      <label className="profile-group profile-toggle" id="notification-settings">
+        <Bell size={21} aria-hidden="true" />
         <span>
           <strong>이메일 알림</strong>
-          <small>새로운 후보와 수색 만료 소식을 받아요.</small>
+          <small>새 후보와 수색 만료 소식을 받아요.</small>
         </span>
         <input
           type="checkbox"
@@ -164,7 +167,6 @@ function ProfileForm({ profile }: { profile: UserProfile }) {
             updateMutation.reset()
           }}
         />
-        <i aria-hidden="true" />
       </label>
 
       {updateMutation.isError && (

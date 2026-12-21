@@ -76,6 +76,13 @@ describe('SearchCardDetailPage', () => {
     expect(await screen.findByRole('heading', { name: '남색 카드지갑' })).toBeInTheDocument()
     expect(mockedGetSearchCard).toHaveBeenCalledWith(12)
     expect(screen.getByText('82점')).toBeInTheDocument()
+    expect(screen.getByRole('img', { name: '남색 카드지갑 대표 사진' })).toHaveAttribute(
+      'src',
+      '/wallet.jpg',
+    )
+    expect(screen.getByText('미확인 후보')).toBeInTheDocument()
+    expect(screen.getByText('2개')).toBeInTheDocument()
+    expect(screen.getByText('분석 색상')).toBeInTheDocument()
     expect(screen.getByText('모서리에 작은 흠집이 있어요.')).toBeInTheDocument()
     expect(screen.getByRole('link', { name: /후보 목록 확인하기/ })).toHaveAttribute(
       'href',
@@ -90,24 +97,90 @@ describe('SearchCardDetailPage', () => {
     expect(screen.queryByRole('button', { name: '수색카드 삭제' })).not.toBeInTheDocument()
   })
 
-  it('확인 후 찾음 완료로 상태를 갱신한다', async () => {
+  it('현재 상세 응답의 사진과 분석 요약, 전체 후보 수를 표시한다', async () => {
+    mockedGetSearchCard.mockResolvedValue({
+      ...searchCard,
+      imageUrls: undefined,
+      images: [{ id: 5, imageUrl: '/current.jpg', imageType: 'ACTUAL' }],
+      analysis: { features: ['흰색 스티치', '뒷면 얼룩'], modelVersion: 'v2' },
+      candidateCount: 4,
+      unreadCandidateCount: undefined,
+    })
+    renderPage('/search-cards/12')
+
+    expect(await screen.findByRole('img', { name: '남색 카드지갑 대표 사진' })).toHaveAttribute(
+      'src',
+      '/current.jpg',
+    )
+    expect(screen.getByText('흰색 스티치 · 뒷면 얼룩')).toBeInTheDocument()
+    expect(screen.queryByText('분석 색상')).not.toBeInTheDocument()
+    expect(screen.getByText('전체 후보')).toBeInTheDocument()
+    expect(screen.getByText('4개')).toBeInTheDocument()
+    expect(screen.queryByText('미확인 후보')).not.toBeInTheDocument()
+  })
+
+  it('빈 사진 목록과 후보 0개를 표시한다', async () => {
+    mockedGetSearchCard.mockResolvedValue({
+      ...searchCard,
+      imageUrls: undefined,
+      images: [],
+      analysis: { features: [], modelVersion: 'v2' },
+      candidateCount: 0,
+      unreadCandidateCount: undefined,
+      bestCandidateScore: null,
+    })
+    renderPage('/search-cards/12')
+
+    expect(await screen.findByText('0개')).toBeInTheDocument()
+    expect(screen.queryByRole('img')).not.toBeInTheDocument()
+    expect(screen.getByText('—')).toBeInTheDocument()
+  })
+
+  it('찾은 방법을 고르고 확인하면 찾음 완료로 상태를 갱신한다', async () => {
     const user = userEvent.setup()
     mockedGetSearchCard.mockResolvedValue(searchCard)
     mockedMarkSearchCardFound.mockResolvedValue({
       searchCardId: 12,
       status: 'FOUND',
-      foundAt: '2026-09-02T10:20:00',
+      closedAt: '2026-09-02T10:20:00',
     })
     renderPage('/search-cards/12')
 
     await user.click(await screen.findByRole('button', { name: '물건을 찾았어요' }))
     expect(screen.getByRole('dialog', { name: '물건을 찾았나요?' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '찾음 완료하기' })).toBeDisabled()
+    await user.click(screen.getByRole('radio', { name: '다시찾음 후보를 통해 찾음' }))
     await user.click(screen.getByRole('button', { name: '찾음 완료하기' }))
 
     expect(await screen.findByText('찾음')).toBeInTheDocument()
-    expect(mockedMarkSearchCardFound).toHaveBeenCalledWith(12)
+    expect(mockedMarkSearchCardFound).toHaveBeenCalledWith(12, 'FOUND_BY_RECOMMENDATION')
     expect(screen.queryByRole('button', { name: '물건을 찾았어요' })).not.toBeInTheDocument()
     expect(screen.getByRole('button', { name: '수색카드 삭제' })).toBeInTheDocument()
+  })
+
+  it('수색 종료를 취소하면 상태를 바꾸지 않고 확인 창을 닫는다', async () => {
+    const user = userEvent.setup()
+    mockedGetSearchCard.mockResolvedValue(searchCard)
+    renderPage('/search-cards/12')
+
+    await user.click(await screen.findByRole('button', { name: '수색 종료' }))
+    await user.click(screen.getByRole('button', { name: '계속 수색하기' }))
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    expect(mockedCloseSearchCard).not.toHaveBeenCalled()
+    expect(screen.getByText('수색 중')).toBeInTheDocument()
+  })
+
+  it.each([
+    ['/home', '/home'],
+    ['/notifications', '/notifications'],
+    ['/other', '/search-cards'],
+  ])('수색카드를 연 경로 %s에 맞게 돌아간다', async (from, expected) => {
+    mockedGetSearchCard.mockResolvedValue(searchCard)
+    renderPage('/search-cards/12', from)
+    expect(await screen.findByRole('link', { name: /으로 돌아가기/ })).toHaveAttribute(
+      'href',
+      expected,
+    )
   })
 
   it('찾음 완료 실패 후 다시 시도할 수 있다', async () => {
@@ -116,17 +189,19 @@ describe('SearchCardDetailPage', () => {
     mockedMarkSearchCardFound.mockRejectedValueOnce(new Error('처리 실패')).mockResolvedValueOnce({
       searchCardId: 12,
       status: 'FOUND',
-      foundAt: '2026-09-02T10:20:00',
+      closedAt: '2026-09-02T10:20:00',
     })
     renderPage('/search-cards/12')
 
     await user.click(await screen.findByRole('button', { name: '물건을 찾았어요' }))
+    await user.click(screen.getByRole('radio', { name: '다른 방법으로 찾음' }))
     await user.click(screen.getByRole('button', { name: '찾음 완료하기' }))
     expect(await screen.findByRole('alert')).toHaveTextContent('찾음 완료를 처리하지 못했어요.')
 
     await user.click(screen.getByRole('button', { name: '찾음 완료하기' }))
     expect(await screen.findByText('찾음')).toBeInTheDocument()
     expect(mockedMarkSearchCardFound).toHaveBeenCalledTimes(2)
+    expect(mockedMarkSearchCardFound).toHaveBeenLastCalledWith(12, 'FOUND_OTHER_WAY')
   })
 
   it('확인 후 수색을 종료하고 상세 상태를 갱신한다', async () => {
@@ -223,14 +298,14 @@ describe('SearchCardDetailPage', () => {
   })
 })
 
-function renderPage(initialEntry: string) {
+function renderPage(initialEntry: string, from?: string) {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false, gcTime: 0 } },
   })
 
   render(
     <QueryClientProvider client={queryClient}>
-      <MemoryRouter initialEntries={[initialEntry]}>
+      <MemoryRouter initialEntries={[{ pathname: initialEntry, state: { from } }]}>
         <Routes>
           <Route path="/search-cards/:searchCardId" element={<SearchCardDetailPage />} />
           <Route path="/search-cards" element={<p>수색카드 목록 화면</p>} />

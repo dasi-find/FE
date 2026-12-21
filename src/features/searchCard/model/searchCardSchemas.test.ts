@@ -61,14 +61,20 @@ describe('searchCardSchemas', () => {
   it('수정 가능한 재질과 특징의 길이를 검증한다', () => {
     expect(
       editableDetailsSchema.safeParse({
-        material: '가'.repeat(51),
-        featureDescription: '',
+        material: '가'.repeat(101),
+        featureDescription: '앞면에 은색 로고가 있어요.',
       }).success,
     ).toBe(false)
     expect(
       editableDetailsSchema.safeParse({
         material: '가죽',
         featureDescription: '',
+      }).success,
+    ).toBe(false)
+    expect(
+      editableDetailsSchema.safeParse({
+        material: '가'.repeat(100),
+        featureDescription: '앞면에 은색 로고가 있어요.',
       }).success,
     ).toBe(true)
   })

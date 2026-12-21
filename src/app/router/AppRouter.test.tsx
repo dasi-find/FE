@@ -10,7 +10,7 @@ describe('AppRouter', () => {
     render(<AppRouter />)
 
     expect(
-      await screen.findByRole('heading', { name: /찾는 건 AI가.*확인은 당신이/ }),
+      await screen.findByRole('heading', { name: /잃어버린 물건,.*한 번만 등록하세요/ }),
     ).toBeInTheDocument()
   })
 })

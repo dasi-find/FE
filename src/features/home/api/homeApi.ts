@@ -7,7 +7,7 @@ export type ActiveSearchCardSummary = {
   status: 'ACTIVE' | string
   daysRemaining: number
   lostDate: string
-  lostPlaceName: string
+  lostPlaceName: string | null
   bestCandidateScore: number | null
 }
 

@@ -9,6 +9,7 @@ import {
   sendEmailVerification,
   signup,
 } from '../features/auth/api/authApi'
+import { LoginPage } from './LoginPage'
 import { SignupPage } from './SignupPage'
 
 vi.mock('../features/auth/api/authApi', () => ({
@@ -29,60 +30,123 @@ describe('SignupPage', () => {
     mockedSignup.mockReset()
   })
 
-  it('이메일 인증을 완료한 뒤 명세 형식으로 회원가입한다', async () => {
+  it('인증번호를 요청하지 않고 제출하면 이메일 입력란에 인증 안내를 표시한다', async () => {
+    const user = userEvent.setup()
+    renderSignup()
+
+    const email = screen.getByLabelText('이메일')
+    await user.type(email, 'hello@example.com')
+    await user.click(screen.getByRole('button', { name: '회원가입 완료' }))
+
+    expect(await screen.findByText('이메일 인증을 완료해 주세요.')).toBeInTheDocument()
+    expect(email).toHaveAccessibleDescription('이메일 인증을 완료해 주세요.')
+    expect(mockedSignup).not.toHaveBeenCalled()
+  })
+
+  it('인증 시간이 만료되면 재전송으로 다시 인증할 수 있다', async () => {
+    const user = userEvent.setup()
+    mockedSendEmailVerification
+      .mockResolvedValueOnce({ verificationId: 'expired', expiresInSeconds: 0 })
+      .mockResolvedValueOnce({ verificationId: 'fresh', expiresInSeconds: 300 })
+    renderSignup()
+
+    await user.type(screen.getByLabelText('이메일'), 'hello@example.com')
+    await user.click(screen.getByRole('button', { name: '인증 요청' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('인증 시간이 만료되었습니다.')
+    expect(screen.getByRole('button', { name: '확인' })).toBeDisabled()
+
+    await user.click(screen.getByRole('button', { name: '재전송' }))
+    expect(await screen.findByRole('timer')).toHaveTextContent('5:00')
+    expect(screen.getByRole('button', { name: '확인' })).toBeEnabled()
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+  })
+
+  it('소문자 주소로 인증을 요청하고 확인 중에는 번호를 잠근다', async () => {
     const user = userEvent.setup()
     mockedSendEmailVerification.mockResolvedValue({
       verificationId: 'ev_request',
       expiresInSeconds: 300,
     })
-    mockedConfirmEmailVerification.mockResolvedValue({
-      verificationToken: 'evt_token',
-      verifiedEmail: 'hello@example.com',
-    })
-    mockedSignup.mockResolvedValue({
-      user: { id: 7, email: 'hello@example.com', name: '민준' },
-      accessToken: 'signup-access-token',
-      accessTokenExpiresInSeconds: 1800,
-    })
+    mockedConfirmEmailVerification.mockReturnValue(new Promise(() => {}))
     renderSignup()
 
-    await user.type(screen.getByLabelText('이메일'), 'hello@example.com')
+    await user.type(screen.getByLabelText('이메일'), 'Hello@EXAMPLE.com')
     await user.click(screen.getByRole('button', { name: '인증 요청' }))
+    expect(mockedSendEmailVerification).toHaveBeenCalledWith('hello@example.com')
 
-    expect(
-      await screen.findByText('인증번호를 보냈습니다. 메일함을 확인해 주세요.'),
-    ).toBeInTheDocument()
-    expect(screen.getByText('5:00')).toBeInTheDocument()
-
-    await user.type(screen.getByLabelText(/인증번호/), '123456')
+    const code = await screen.findByLabelText('인증번호')
+    await user.type(code, '123456')
     await user.click(screen.getByRole('button', { name: '확인' }))
-
-    expect(await screen.findByText('이메일 인증이 완료되었습니다.')).toBeInTheDocument()
-    await user.type(screen.getByLabelText('표시명'), '민준')
-    await user.type(screen.getByLabelText('비밀번호', { selector: 'input' }), 'password123')
-    await user.type(screen.getByLabelText('비밀번호 확인'), 'password123')
-    await user.click(screen.getByLabelText('[필수] 이용약관에 동의합니다.'))
-    await user.click(screen.getByLabelText('[필수] 개인정보 처리방침에 동의합니다.'))
-    await user.click(screen.getByRole('button', { name: '회원가입 완료' }))
-
-    expect(await screen.findByText('가입 후 홈')).toBeInTheDocument()
-    expect(mockedSignup).toHaveBeenCalledWith({
-      email: 'hello@example.com',
-      verificationToken: 'evt_token',
-      password: 'password123',
-      name: '민준',
-      agreements: { terms: true, privacy: true, emailNotification: true },
-    })
-    expect(getAccessToken()).toBe('signup-access-token')
+    expect(code).toHaveAttribute('readonly')
+    expect(screen.getByLabelText('이메일')).toHaveAttribute('readonly')
   })
+
+  it.each([
+    { from: undefined, destination: '가입 후 홈', verifiedEmail: 'hello@example.com' },
+    { from: '/search-cards/new', destination: '수색카드 등록', verifiedEmail: 'HELLO@example.com' },
+  ])(
+    '이메일 인증 후 회원가입을 완료하면 $destination 화면으로 이동한다',
+    async ({ from, destination, verifiedEmail }) => {
+      const user = userEvent.setup()
+      mockedSendEmailVerification.mockResolvedValue({
+        verificationId: 'ev_request',
+        expiresInSeconds: 300,
+      })
+      mockedConfirmEmailVerification.mockResolvedValue({
+        verificationToken: 'evt_token',
+        verifiedEmail,
+      })
+      mockedSignup.mockResolvedValue({
+        user: { id: 7, email: 'hello@example.com', name: '민준' },
+        accessToken: 'signup-access-token',
+        accessTokenExpiresInSeconds: 1800,
+      })
+      renderSignup(from)
+      if (from) {
+        await user.click(screen.getByRole('link', { name: '로그인' }))
+        await user.click(screen.getByRole('link', { name: '이메일로 회원가입' }))
+      }
+
+      await user.type(screen.getByLabelText('이메일'), 'Hello@Example.COM')
+      await user.click(screen.getByRole('button', { name: '인증 요청' }))
+
+      expect(
+        await screen.findByText('인증번호를 보냈습니다. 메일함을 확인해 주세요.'),
+      ).toBeInTheDocument()
+      expect(screen.getByText('5:00')).toBeInTheDocument()
+
+      await user.type(screen.getByLabelText(/인증번호/), '123456')
+      await user.click(screen.getByRole('button', { name: '확인' }))
+
+      expect(await screen.findByText('이메일 인증이 완료되었습니다.')).toBeInTheDocument()
+      await user.type(screen.getByLabelText('표시명'), '민준')
+      await user.type(screen.getByLabelText('비밀번호', { selector: 'input' }), 'password123')
+      await user.type(screen.getByLabelText('비밀번호 확인'), 'password123')
+      await user.click(screen.getByLabelText('[필수] 이용약관에 동의합니다.'))
+      await user.click(screen.getByLabelText('[필수] 개인정보 처리방침에 동의합니다.'))
+      await user.click(screen.getByRole('button', { name: '회원가입 완료' }))
+
+      expect(await screen.findByText(destination)).toBeInTheDocument()
+      expect(mockedSignup).toHaveBeenCalledWith({
+        email: 'hello@example.com',
+        verificationToken: 'evt_token',
+        password: 'password123',
+        name: '민준',
+        agreements: { terms: true, privacy: true, emailNotification: true },
+      })
+      expect(getAccessToken()).toBe('signup-access-token')
+    },
+  )
 })
 
-function renderSignup() {
+function renderSignup(from?: string) {
   render(
-    <MemoryRouter initialEntries={['/signup']}>
+    <MemoryRouter initialEntries={[{ pathname: '/signup', state: { from } }]}>
       <Routes>
+        <Route path="/login" element={<LoginPage />} />
         <Route path="/signup" element={<SignupPage />} />
         <Route path="/home" element={<p>가입 후 홈</p>} />
+        <Route path="/search-cards/new" element={<p>수색카드 등록</p>} />
       </Routes>
     </MemoryRouter>,
   )

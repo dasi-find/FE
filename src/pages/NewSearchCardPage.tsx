@@ -1,6 +1,9 @@
-import { useState, type ReactNode } from 'react'
-import { Link, useNavigate } from 'react-router-dom'
+import { useQueryClient } from '@tanstack/react-query'
+import { Check, ChevronLeft, ChevronRight, ImagePlus, RefreshCw, Sparkles, X } from 'lucide-react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { Link, useLocation } from 'react-router-dom'
 
+import { useBack } from '../app/router/useBack'
 import {
   createSearchCard,
   deleteSearchCardImage,
@@ -12,11 +15,9 @@ import {
   type SearchCardAnalysisRequest,
 } from '../features/searchCard/api/searchCardApi'
 import {
-  categoryOptions,
   getLostTimes,
   initialSearchCardDraft,
   parseColors,
-  type LostTimeMode,
   type SearchCardDraft,
 } from '../features/searchCard/model/searchCardDraft'
 import {
@@ -28,13 +29,24 @@ import {
   photoFeatureSchema,
   SUPPORTED_SEARCH_CARD_IMAGE_TYPES,
 } from '../features/searchCard/model/searchCardSchemas'
-import { KakaoPlacePicker } from '../features/searchCard/components/KakaoPlacePicker'
+import {
+  BasicFields,
+  DateTimeFields,
+  FeatureField,
+  FieldError,
+  PlaceFields,
+  SearchSection,
+  type SearchFieldsProps,
+} from '../features/searchCard/components/SearchCardFields'
 
 type FieldErrors = Record<string, string>
 
 export function NewSearchCardPage() {
-  const navigate = useNavigate()
-  const [step, setStep] = useState(1)
+  const back = useBack()
+  const queryClient = useQueryClient()
+  const { state } = useLocation()
+  const screen = useRef<HTMLElement>(null)
+  const [{ step, direction }, setStage] = useState({ step: 1, direction: 'initial' })
   const [draft, setDraft] = useState<SearchCardDraft>(initialSearchCardDraft)
   const [errors, setErrors] = useState<FieldErrors>({})
   const [analysis, setAnalysis] = useState<SearchCardAnalysis | null>(null)
@@ -56,37 +68,55 @@ export function NewSearchCardPage() {
     }))
   }
 
-  const goBack = () => {
+  const setStep = (next: number) => {
+    setErrors({})
     setSubmitError('')
-    if (step === 1) navigate('/home')
-    else if (step === 4) setStep(3)
-    else setStep((current) => current - 1)
+    setStage({ step: next, direction: next > step ? 'forward' : 'back' })
+  }
+
+  useLayoutEffect(() => {
+    if (!screen.current || direction === 'initial') return
+    screen.current.scrollTop = 0
+    screen.current.querySelector('h1')?.focus({ preventScroll: true })
+  }, [step, direction])
+
+  const goBack = () => {
+    if (step === 1) {
+      back(state?.from === '/search-cards' ? '/search-cards' : '/home')
+    } else {
+      setStep(step - 1)
+    }
+  }
+
+  const showErrors = (issues: FieldErrors) => {
+    setErrors(issues)
+    requestAnimationFrame(() => {
+      screen.current?.querySelector('.search-field-error')?.scrollIntoView?.({ block: 'center' })
+    })
   }
 
   const nextFromBasic = () => {
     const result = basicInfoSchema.safeParse(draft)
     if (!result.success) {
-      setErrors(issuesByField(result.error))
+      showErrors(issuesByField(result.error))
       return
     }
-    setErrors({})
     setStep(2)
   }
 
   const nextFromPhoto = () => {
     const result = photoFeatureSchema.safeParse(draft)
     if (!result.success) {
-      setErrors(issuesByField(result.error))
+      showErrors(issuesByField(result.error))
       return
     }
-    setErrors({})
     setStep(3)
   }
 
   const analyze = async () => {
     const result = lostInfoSchema.safeParse(draft)
     if (!result.success) {
-      setErrors(issuesByField(result.error))
+      showErrors(issuesByField(result.error))
       return
     }
 
@@ -130,6 +160,10 @@ export function NewSearchCardPage() {
         analysisId: analysis.analysisId,
         material: analysis.materials[0] ?? null,
       })
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ['home-summary'] }),
+        queryClient.invalidateQueries({ queryKey: ['search-cards'] }),
+      ])
       setCreatedCard(result)
       setStep(5)
     } catch (error) {
@@ -152,136 +186,127 @@ export function NewSearchCardPage() {
     }
   }
 
+  const fields = { draft, errors, updateDraft }
+
   return (
     <main className="search-wizard-shell">
-      <section className="search-wizard-screen">
+      <section className="search-wizard-screen" ref={screen}>
         {step < 5 && (
           <header className="search-wizard-header">
-            <button type="button" onClick={goBack} aria-label="이전 단계">
-              ‹
+            <button
+              type="button"
+              onClick={goBack}
+              aria-label="이전 단계"
+              disabled={isSubmitting || isRefreshingAnalysis}
+            >
+              <ChevronLeft size={27} aria-hidden="true" />
             </button>
             <strong>{step === 4 ? 'AI 분석 확인' : '수색카드 만들기'}</strong>
-            <span>{step <= 3 ? `${step} / 3` : ''}</span>
+            {step <= 3 && (
+              <>
+                <span>{step} / 3</span>
+                <div
+                  className="search-step-progress"
+                  role="progressbar"
+                  aria-label="입력 단계"
+                  aria-valuenow={step}
+                  aria-valuemin={1}
+                  aria-valuemax={3}
+                >
+                  <div style={{ transform: `scaleX(${step / 3})` }} />
+                </div>
+              </>
+            )}
           </header>
         )}
-
-        {step === 1 && (
-          <BasicInfoStep
-            draft={draft}
-            errors={errors}
-            updateDraft={updateDraft}
-            onNext={nextFromBasic}
-          />
+        <div className="search-wizard-content" key={step} data-direction={direction}>
+          {step === 1 && (
+            <>
+              <h1 tabIndex={-1}>어떤 물건을 잃어버렸나요?</h1>
+              <div className="search-form">
+                <BasicFields {...fields} />
+              </div>
+            </>
+          )}
+          {step === 2 && (
+            <PhotoFeatureStep
+              {...fields}
+              onError={(message) => setErrors((current) => ({ ...current, images: message }))}
+            />
+          )}
+          {step === 3 && (
+            <>
+              <h1 tabIndex={-1}>언제, 어디에서 잃어버렸나요?</h1>
+              <SearchSection title="분실 날짜와 시간">
+                <DateTimeFields {...fields} />
+              </SearchSection>
+              <SearchSection title="분실 장소">
+                <PlaceFields {...fields} />
+              </SearchSection>
+            </>
+          )}
+          {step === 4 && analysis && (
+            <AnalysisStep
+              draft={draft}
+              analysis={analysis}
+              isSubmitting={isSubmitting}
+              isRefreshing={isRefreshingAnalysis}
+              onRefresh={refreshAnalysis}
+            />
+          )}
+          {step === 5 && createdCard && <SearchStartedStep card={createdCard} />}
+          {submitError && (
+            <p className="search-submit-error" role="alert">
+              {submitError}
+            </p>
+          )}
+        </div>
+        {step < 5 && (
+          <div className="search-wizard-footer">
+            {step < 3 && (
+              <button
+                className="search-primary-button"
+                type="button"
+                onClick={step === 1 ? nextFromBasic : nextFromPhoto}
+              >
+                다음
+              </button>
+            )}
+            {step === 3 && (
+              <button
+                className="search-primary-button"
+                type="button"
+                disabled={isSubmitting}
+                onClick={analyze}
+              >
+                <Sparkles size={19} aria-hidden="true" />
+                {isSubmitting ? '분석을 준비하고 있어요…' : 'AI로 분석하기'}
+              </button>
+            )}
+            {step === 4 && (
+              <>
+                <button
+                  className="search-primary-button"
+                  type="button"
+                  disabled={isSubmitting || isRefreshingAnalysis}
+                  onClick={startSearch}
+                >
+                  {isSubmitting ? '수색을 시작하고 있어요…' : '이 내용으로 수색 시작'}
+                </button>
+                <button
+                  className="search-secondary-button"
+                  type="button"
+                  disabled={isSubmitting || isRefreshingAnalysis}
+                  onClick={() => setStep(1)}
+                >
+                  입력 내용 수정
+                </button>
+              </>
+            )}
+          </div>
         )}
-        {step === 2 && (
-          <PhotoFeatureStep
-            draft={draft}
-            errors={errors}
-            updateDraft={updateDraft}
-            onError={(message) => setErrors((current) => ({ ...current, images: message }))}
-            onNext={nextFromPhoto}
-          />
-        )}
-        {step === 3 && (
-          <LostInfoStep
-            draft={draft}
-            errors={errors}
-            updateDraft={updateDraft}
-            isSubmitting={isSubmitting}
-            submitError={submitError}
-            onAnalyze={analyze}
-          />
-        )}
-        {step === 4 && analysis && (
-          <AnalysisStep
-            draft={draft}
-            analysis={analysis}
-            isSubmitting={isSubmitting}
-            isRefreshing={isRefreshingAnalysis}
-            submitError={submitError}
-            onEdit={() => setStep(1)}
-            onRefresh={refreshAnalysis}
-            onStart={startSearch}
-          />
-        )}
-        {step === 5 && createdCard && <SearchStartedStep card={createdCard} />}
       </section>
     </main>
-  )
-}
-
-type StepProps = {
-  draft: SearchCardDraft
-  updateDraft: <Key extends keyof SearchCardDraft>(key: Key, value: SearchCardDraft[Key]) => void
-}
-
-function BasicInfoStep({
-  draft,
-  errors,
-  updateDraft,
-  onNext,
-}: StepProps & { errors: FieldErrors; onNext: () => void }) {
-  return (
-    <div className="search-wizard-content">
-      <StepIntro
-        eyebrow="BASIC INFO"
-        title={
-          <>
-            어떤 물건을
-            <br />
-            잃어버렸나요?
-          </>
-        }
-        description="기억나는 기본 정보를 알려주세요."
-      />
-      <div className="search-form">
-        <fieldset className="search-fieldset">
-          <legend>카테고리</legend>
-          <div className="search-chips">
-            {categoryOptions.map((option) => (
-              <button
-                className={draft.category === option.value ? 'is-selected' : ''}
-                key={option.value}
-                type="button"
-                onClick={() => updateDraft('category', option.value)}
-              >
-                {option.label}
-              </button>
-            ))}
-          </div>
-          <FieldError message={errors.category} />
-        </fieldset>
-        <SearchInput
-          label="물품명"
-          value={draft.itemName}
-          error={errors.itemName}
-          maxLength={100}
-          placeholder="예) 남색 카드지갑"
-          onChange={(value) => updateDraft('itemName', value)}
-        />
-        <SearchInput
-          label="대표 색상"
-          value={draft.colors}
-          error={errors.colors}
-          hint="여러 색상은 쉼표로 구분해 주세요."
-          placeholder="예) 남색, 검정"
-          onChange={(value) => updateDraft('colors', value)}
-        />
-        <SearchInput
-          label="브랜드 (선택)"
-          value={draft.brand}
-          error={errors.brand}
-          maxLength={100}
-          placeholder="기억나지 않으면 비워두세요"
-          onChange={(value) => updateDraft('brand', value)}
-        />
-      </div>
-      <WizardFooter>
-        <button className="search-primary-button" type="button" onClick={onNext}>
-          다음
-        </button>
-      </WizardFooter>
-    </div>
   )
 }
 
@@ -290,8 +315,7 @@ function PhotoFeatureStep({
   errors,
   updateDraft,
   onError,
-  onNext,
-}: StepProps & { errors: FieldErrors; onError: (message: string) => void; onNext: () => void }) {
+}: SearchFieldsProps & { onError: (message: string) => void }) {
   const addImages = (files: FileList | null) => {
     if (!files) return
     const selectedFiles = Array.from(files)
@@ -318,18 +342,8 @@ function PhotoFeatureStep({
   }
 
   return (
-    <div className="search-wizard-content">
-      <StepIntro
-        eyebrow="PHOTO & FEATURES"
-        title={
-          <>
-            눈에 띄는 특징이
-            <br />
-            있었나요?
-          </>
-        }
-        description="사진이나 고유한 특징이 많을수록 정교하게 비교할 수 있어요."
-      />
+    <>
+      <h1 tabIndex={-1}>눈에 띄는 특징이 있었나요?</h1>
       <div className="search-form">
         <label className="search-upload">
           <input
@@ -341,8 +355,8 @@ function PhotoFeatureStep({
               event.target.value = ''
             }}
           />
-          <span aria-hidden="true">＋</span>
-          <strong>사진 추가</strong>
+          <ImagePlus size={31} strokeWidth={1.8} aria-hidden="true" />
+          <strong>사진 추가 (선택)</strong>
           <small>JPG, PNG, WebP · 장당 10MB · 최대 5장</small>
         </label>
         <FieldError message={errors.images} />
@@ -350,6 +364,7 @@ function PhotoFeatureStep({
           <ul className="search-image-list">
             {draft.images.map((image, index) => (
               <li key={`${image.file.name}-${index}`}>
+                <PhotoPreview file={image.file} />
                 <span>
                   <strong>{image.file.name}</strong>
                   <small>{formatFileSize(image.file.size)}</small>
@@ -381,192 +396,27 @@ function PhotoFeatureStep({
                     )
                   }
                 >
-                  ×
+                  <X size={18} aria-hidden="true" />
                 </button>
               </li>
             ))}
           </ul>
         )}
-        <label className="search-field">
-          <span>기억나는 특징</span>
-          <textarea
-            aria-label="기억나는 특징"
-            value={draft.featureDescription}
-            maxLength={2000}
-            aria-invalid={Boolean(errors.featureDescription)}
-            placeholder="예) 앞면에 작은 은색 로고가 있고 오른쪽 아래에 긁힌 자국이 있어요."
-            onChange={(event) => updateDraft('featureDescription', event.target.value)}
-          />
-          <small>{draft.featureDescription.length.toLocaleString()} / 2,000자</small>
-          <FieldError message={errors.featureDescription} />
-        </label>
+        <FeatureField draft={draft} errors={errors} updateDraft={updateDraft} />
       </div>
-      <WizardFooter>
-        <button className="search-primary-button" type="button" onClick={onNext}>
-          다음
-        </button>
-      </WizardFooter>
-    </div>
+    </>
   )
 }
 
-function LostInfoStep({
-  draft,
-  errors,
-  updateDraft,
-  isSubmitting,
-  submitError,
-  onAnalyze,
-}: StepProps & {
-  errors: FieldErrors
-  isSubmitting: boolean
-  submitError: string
-  onAnalyze: () => void
-}) {
-  return (
-    <div className="search-wizard-content">
-      <StepIntro
-        eyebrow="WHEN & WHERE"
-        title={
-          <>
-            언제, 어디에서
-            <br />
-            잃어버렸나요?
-          </>
-        }
-        description="정확하지 않아도 괜찮아요. 기억나는 만큼만 알려주세요."
-      />
-      <NumberedSection number="1" title="분실 날짜와 시간">
-        <SearchInput
-          type="date"
-          label="날짜"
-          value={draft.lostDate}
-          error={errors.lostDate}
-          max={getToday()}
-          onChange={(value) => updateDraft('lostDate', value)}
-        />
-        <fieldset className="search-fieldset">
-          <legend>시간</legend>
-          <div className="search-time-choices">
-            {(
-              [
-                ['exact', '정확한 시간'],
-                ['approximate', '대략적인 시간'],
-                ['unknown', '잘 모르겠어요'],
-              ] as Array<[LostTimeMode, string]>
-            ).map(([value, label]) => (
-              <button
-                className={draft.timeMode === value ? 'is-selected' : ''}
-                type="button"
-                key={value}
-                onClick={() => updateDraft('timeMode', value)}
-              >
-                <span />
-                {label}
-              </button>
-            ))}
-          </div>
-        </fieldset>
-        {draft.timeMode === 'exact' && (
-          <SearchInput
-            type="time"
-            label="분실 시간"
-            value={draft.exactTime}
-            error={errors.exactTime}
-            onChange={(value) => updateDraft('exactTime', value)}
-          />
-        )}
-        {draft.timeMode === 'approximate' && (
-          <div className="search-time-range">
-            <SearchInput
-              type="time"
-              label="시작 시간"
-              value={draft.startTime}
-              error={errors.startTime}
-              onChange={(value) => updateDraft('startTime', value)}
-            />
-            <span>~</span>
-            <SearchInput
-              type="time"
-              label="종료 시간"
-              value={draft.endTime}
-              onChange={(value) => updateDraft('endTime', value)}
-            />
-          </div>
-        )}
-      </NumberedSection>
-      <NumberedSection number="2" title="마지막으로 기억나는 장소">
-        <SearchInput
-          label="장소명"
-          value={draft.placeName}
-          error={errors.placeName}
-          maxLength={100}
-          placeholder="예) 판교역 스타벅스"
-          onChange={(value) => {
-            updateDraft('placeName', value)
-            updateDraft('latitude', null)
-            updateDraft('longitude', null)
-          }}
-        />
-        <SearchInput
-          label="주소"
-          value={draft.address}
-          error={errors.address}
-          maxLength={255}
-          placeholder="도로명 또는 지번 주소"
-          onChange={(value) => {
-            updateDraft('address', value)
-            updateDraft('latitude', null)
-            updateDraft('longitude', null)
-          }}
-        />
-        <KakaoPlacePicker
-          query={draft.placeName}
-          latitude={draft.latitude}
-          longitude={draft.longitude}
-          onSelect={(place) => {
-            updateDraft('placeName', place.placeName)
-            updateDraft('address', place.address)
-            updateDraft('latitude', place.latitude)
-            updateDraft('longitude', place.longitude)
-          }}
-        />
-        <FieldError message={errors.location} />
-      </NumberedSection>
-      <NumberedSection number="3" title="기억나는 상황 추가">
-        <label className="search-field">
-          <span>상황 설명 (선택)</span>
-          <textarea
-            aria-label="상황 설명 (선택)"
-            value={draft.situation}
-            maxLength={1000}
-            aria-invalid={Boolean(errors.situation)}
-            placeholder="예) 카페에서 나올 때까지는 있었는데 집에 와서 확인하니 없어졌어요."
-            onChange={(event) => updateDraft('situation', event.target.value)}
-          />
-          <FieldError message={errors.situation} />
-        </label>
-        <p className="search-note">
-          ⓘ 이동 경로나 마지막으로 물건을 확인한 순간을 적으면 후보 비교에 도움이 돼요.
-        </p>
-      </NumberedSection>
-      {submitError && (
-        <p className="search-submit-error" role="alert">
-          {submitError}
-        </p>
-      )}
-      <WizardFooter>
-        <button
-          className="search-primary-button"
-          type="button"
-          disabled={isSubmitting}
-          onClick={onAnalyze}
-        >
-          {isSubmitting ? '분석을 준비하고 있어요...' : 'AI로 분석하기'}
-        </button>
-      </WizardFooter>
-    </div>
-  )
+function PhotoPreview({ file }: { file: File }) {
+  const preview = useRef<HTMLImageElement>(null)
+  useEffect(() => {
+    if (!preview.current || !URL.createObjectURL) return
+    const url = URL.createObjectURL(file)
+    preview.current.src = url
+    return () => URL.revokeObjectURL(url)
+  }, [file])
+  return <img ref={preview} alt="" />
 }
 
 function AnalysisStep({
@@ -574,30 +424,31 @@ function AnalysisStep({
   analysis,
   isSubmitting,
   isRefreshing,
-  submitError,
-  onEdit,
   onRefresh,
-  onStart,
 }: {
   draft: SearchCardDraft
   analysis: SearchCardAnalysis
   isSubmitting: boolean
   isRefreshing: boolean
-  submitError: string
-  onEdit: () => void
   onRefresh: () => void
-  onStart: () => void
 }) {
   return (
-    <div className="search-wizard-content">
-      <article className="search-analysis-hero">
-        <p>ANALYSIS COMPLETE</p>
-        <h1>특징을 정리했어요.</h1>
-        <span>다른 부분은 입력 단계에서 수정할 수 있어요.</span>
-      </article>
+    <>
+      <h1 tabIndex={-1}>특징을 정리했어요.</h1>
       <section className="search-analysis-section">
-        <h2>분석 결과</h2>
-        <dl>
+        <div className="search-analysis-heading">
+          <h2>분석 결과</h2>
+          <button
+            type="button"
+            disabled={isSubmitting || isRefreshing}
+            onClick={onRefresh}
+            aria-label="최신 분석 결과 불러오기"
+          >
+            <RefreshCw size={16} aria-hidden="true" />
+            {isRefreshing ? '불러오는 중…' : '새로고침'}
+          </button>
+        </div>
+        <dl aria-live="polite">
           <div>
             <dt>종류</dt>
             <dd>{analysis.itemName}</dd>
@@ -621,146 +472,38 @@ function AnalysisStep({
         </dl>
       </section>
       <p className="search-disclaimer">
-        AI 후보 적합도는 소유물을 확정하는 결과가 아니며, 최종 확인과 반환은 경찰 및 보관기관의 공식
-        절차를 따라야 합니다.
+        적합도는 물건이 얼마나 비슷한지 보여주는 참고 점수예요. 소유권은 보관기관에서 최종 확인해요.
       </p>
-      {submitError && (
-        <p className="search-submit-error" role="alert">
-          {submitError}
-        </p>
-      )}
-      <WizardFooter>
-        <button
-          className="search-primary-button"
-          type="button"
-          disabled={isSubmitting || isRefreshing}
-          onClick={onStart}
-        >
-          {isSubmitting ? '수색을 시작하고 있어요...' : '이 내용으로 수색 시작'}
-        </button>
-        <button
-          className="search-secondary-button"
-          type="button"
-          disabled={isSubmitting || isRefreshing}
-          onClick={onRefresh}
-        >
-          {isRefreshing ? '최신 결과를 불러오는 중...' : '최신 분석 결과 불러오기'}
-        </button>
-        <button
-          className="search-secondary-button"
-          type="button"
-          disabled={isSubmitting || isRefreshing}
-          onClick={onEdit}
-        >
-          입력 내용 수정
-        </button>
-      </WizardFooter>
-    </div>
+    </>
   )
 }
 
 function SearchStartedStep({ card }: { card: CreatedSearchCard }) {
   return (
     <div className="search-complete">
-      <span aria-hidden="true">✓</span>
-      <p>SEARCH STARTED</p>
-      <h1>수색을 시작했어요.</h1>
-      <strong>앞으로 30일 동안 새로운 습득물을 계속 비교할게요.</strong>
-      <small>현재 확인할 후보 {card.initialCandidateCount}개</small>
-      <Link className="search-primary-button" to="/home">
+      <span aria-hidden="true">
+        <Check size={44} strokeWidth={2.8} />
+      </span>
+      <h1 tabIndex={-1}>수색을 시작했어요.</h1>
+      <p>앞으로 30일 동안 새로 등록되는 습득물과 비교할게요.</p>
+      {card.initialCandidateCount > 0 ? (
+        <Link
+          viewTransition
+          replace
+          className="search-complete-candidates"
+          to={`/search-cards/${card.searchCardId}/candidates`}
+        >
+          현재 확인할 후보 {card.initialCandidateCount}개
+          <ChevronRight size={18} aria-hidden="true" />
+        </Link>
+      ) : (
+        <small>현재 확인할 후보 0개</small>
+      )}
+      <Link viewTransition replace className="search-primary-button" to="/home">
         홈으로 돌아가기
       </Link>
     </div>
   )
-}
-
-function StepIntro({
-  eyebrow,
-  title,
-  description,
-}: {
-  eyebrow: string
-  title: ReactNode
-  description: string
-}) {
-  return (
-    <div className="search-step-intro">
-      <p>{eyebrow}</p>
-      <h1>{title}</h1>
-      <span>{description}</span>
-    </div>
-  )
-}
-
-function NumberedSection({
-  number,
-  title,
-  children,
-}: {
-  number: string
-  title: string
-  children: ReactNode
-}) {
-  return (
-    <section className="search-numbered-section">
-      <h2>
-        <span>{number}</span>
-        {title}
-      </h2>
-      <div className="search-form">{children}</div>
-    </section>
-  )
-}
-
-function SearchInput({
-  label,
-  value,
-  onChange,
-  type = 'text',
-  placeholder,
-  error,
-  hint,
-  max,
-  maxLength,
-}: {
-  label: string
-  value: string
-  onChange: (value: string) => void
-  type?: string
-  placeholder?: string
-  error?: string
-  hint?: string
-  max?: string
-  maxLength?: number
-}) {
-  return (
-    <label className="search-field">
-      <span>{label}</span>
-      <input
-        type={type}
-        value={value}
-        placeholder={placeholder}
-        max={max}
-        maxLength={maxLength}
-        aria-invalid={Boolean(error)}
-        onChange={(event) => onChange(event.target.value)}
-      />
-      {hint && <small>{hint}</small>}
-      <FieldError message={error} />
-    </label>
-  )
-}
-
-function FieldError({ message }: { message?: string }) {
-  return message ? (
-    <small className="search-field-error" role="alert">
-      {message}
-    </small>
-  ) : null
-}
-
-function WizardFooter({ children }: { children: ReactNode }) {
-  return <div className="search-wizard-footer">{children}</div>
 }
 
 function buildAnalysisPayload(
@@ -794,12 +537,6 @@ function formatLostTime(draft: SearchCardDraft) {
 
 function formatFileSize(size: number) {
   return size < 1024 * 1024 ? `${Math.ceil(size / 1024)}KB` : `${(size / 1024 / 1024).toFixed(1)}MB`
-}
-
-function getToday() {
-  const now = new Date()
-  const offset = now.getTimezoneOffset() * 60_000
-  return new Date(now.getTime() - offset).toISOString().slice(0, 10)
 }
 
 function getErrorMessage(error: unknown, fallback: string) {

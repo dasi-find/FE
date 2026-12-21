@@ -8,7 +8,7 @@ export type CandidateSummary = {
   rank: number
   itemName: string
   color: string | null
-  foundDate: string
+  foundDate: string | null
   storagePlace: string
   imageUrl: string | null
   totalScore: number
@@ -17,30 +17,43 @@ export type CandidateSummary = {
   reasons: string[]
 }
 
+// Current responses contain 0–1 component scores. Legacy responses use points out of 100.
+type CandidateScores = {
+  imageScore: number | null
+  textScore: number | null
+  attributeScore: number | null
+} & (
+  | {
+      imageTextScore: number | null
+      dateScore: number | null
+      locationScore: number | null
+    }
+  | {
+      timeScore: number | null
+      stationProximityScore: number | null
+    }
+)
+
 export type CandidateDetail = {
   candidateId: number
   searchCardId: number
-  totalScore: number
-  rank: number
+  totalScore: number | null
+  rank: number | null
   feedback: CandidateFeedback
   isExcluded: boolean
   policeItem: {
+    foundPlace?: string | null
+    description?: string | null
     itemName: string
     category: string
     color: string | null
-    foundDate: string
+    foundDate: string | null
     storagePlace: string
     policeManagementNo: string
     imageUrl: string | null
-    originalUrl: string
+    originalUrl: string | null
   }
-  scores: {
-    imageScore: number | null
-    textScore: number | null
-    attributeScore: number | null
-    timeScore: number | null
-    stationProximityScore: number | null
-  }
+  scores: CandidateScores
   reasons: string[]
 }
 
@@ -55,29 +68,15 @@ export type CandidateFeedbackResult = {
   candidateId: number
   feedback: CandidateFeedbackValue
   isExcluded: boolean
-  updatedAt: string
+  updatedAt?: string
 }
 
-export async function getCandidates(searchCardId: number) {
-  const candidates: CandidateSummary[] = []
-  let page = 0
-  let hasNext = true
-
-  while (hasNext) {
-    const { data } = await httpClient.get<ApiResponse<PageResult<CandidateSummary>>>(
-      `/v1/search-cards/${searchCardId}/candidates`,
-      {
-        params: { minScore: 50, includeExcluded: false, page, size: 100 },
-      },
-    )
-    candidates.push(...data.result.content)
-    hasNext = data.result.hasNext
-    page += 1
-  }
-
-  return candidates.sort(
-    (left, right) => left.totalScore - right.totalScore || left.rank - right.rank,
+export async function getCandidates(searchCardId: number, page = 0) {
+  const { data } = await httpClient.get<ApiResponse<PageResult<CandidateSummary>>>(
+    `/v1/search-cards/${searchCardId}/candidates`,
+    { params: { includeExcluded: false, page, size: 5 } },
   )
+  return data.result
 }
 
 export async function getCandidateDetail(candidateId: number) {
@@ -99,7 +98,7 @@ export async function submitCandidateFeedback(
   candidateId: number,
   feedback: CandidateFeedbackValue,
 ) {
-  const { data } = await httpClient.patch<ApiResponse<CandidateFeedbackResult>>(
+  const { data } = await httpClient.put<ApiResponse<CandidateFeedbackResult>>(
     `/v1/candidates/${candidateId}/feedback`,
     { feedback },
   )

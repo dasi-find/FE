@@ -1,214 +1,199 @@
 import { useQuery } from '@tanstack/react-query'
+import { ChevronRight, CircleAlert, Plus, Radar } from 'lucide-react'
 import { useSyncExternalStore } from 'react'
 import { Link } from 'react-router-dom'
 
-import { getHomeSummary } from '../features/home/api/homeApi'
-import { HomeBottomNavigation } from '../features/home/components/HomeBottomNavigation'
 import { getCurrentUser, subscribeCurrentUser } from '../features/auth/model/authSessionStore'
+import { getCandidateDetail } from '../features/candidate/api/candidateApi'
+import { CandidateImage } from '../features/candidate/components/CandidatePresentation'
+import {
+  getHomeSummary,
+  type HomeSummary,
+  type NewCandidateSummary,
+} from '../features/home/api/homeApi'
+import { HomeBottomNavigation } from '../features/home/components/HomeBottomNavigation'
+
+const fromHome = { from: '/home' }
 
 export function HomePage() {
-  const currentUser = useSyncExternalStore(subscribeCurrentUser, getCurrentUser, getCurrentUser)
-  const homeQuery = useQuery({ queryKey: ['home-summary'], queryFn: getHomeSummary })
+  const user = useSyncExternalStore(subscribeCurrentUser, getCurrentUser, getCurrentUser)
+  const home = useQuery({ queryKey: ['home-summary'], queryFn: getHomeSummary })
+  const empty =
+    home.data &&
+    !home.data.activeSearchCards.length &&
+    !home.data.newCandidates.some((c) => c.isNew)
 
   return (
     <main className="home-shell">
       <section className="home-screen">
-        <header className="home-header">
-          <Link className="home-brand" to="/home" aria-label="다시찾음 홈">
-            <span className="landing-logo home-logo" aria-hidden="true">
-              <i />
-              <b />
+        <div className="home-content" data-tab-scroll>
+          <header className="home-header">
+            <img src="/logo.svg" width="119" height="26" alt="다시찾음" />
+            {!empty && (
+              <Link viewTransition to="/search-cards/new" state={fromHome}>
+                <Plus size={18} strokeWidth={2.5} aria-hidden="true" /> 새 수색
+              </Link>
+            )}
+          </header>
+          <p className="home-greeting">
+            {user?.name ? '안녕하세요, ' + user.name + '님' : '안녕하세요'}
+          </p>
+          {home.isPending && (
+            <div className="home-loading" aria-label="홈 정보를 불러오는 중" aria-busy="true">
               <span />
-            </span>
-            <strong>다시찾음</strong>
-          </Link>
-          <div className="home-header-actions">
-            <Link className="home-profile" to="/profile" aria-label="마이페이지">
-              <svg viewBox="0 0 24 24" aria-hidden="true">
-                <circle cx="12" cy="8" r="3.25" />
-                <path d="M6 19.25c.45-3.2 2.65-5.05 6-5.05s5.55 1.85 6 5.05H6Z" />
-              </svg>
-            </Link>
-          </div>
-        </header>
-
-        <div className="home-content">
-          <div className="home-intro">
-            <p>안녕하세요, {currentUser?.name ?? '사용자'}님</p>
-            <h1>확인할 소식부터 볼게요.</h1>
-          </div>
-
-          {homeQuery.isPending && <HomeLoading />}
-          {homeQuery.isError && (
-            <HomeError
-              message={getErrorMessage(homeQuery.error)}
-              isRetrying={homeQuery.isFetching}
-              onRetry={() => homeQuery.refetch()}
-            />
+              <span />
+            </div>
           )}
-          {homeQuery.data && (
-            <>
-              {homeQuery.data.newCandidates.some((candidate) => candidate.isNew) ? (
-                <section className="home-section" aria-labelledby="new-candidate-title">
-                  <div className="home-section-heading">
-                    <h2 id="new-candidate-title">먼저 확인해 보세요</h2>
-                  </div>
-                  {homeQuery.data.newCandidates
-                    .filter((candidate) => candidate.isNew)
-                    .slice(0, 1)
-                    .map((candidate) => (
-                      <Link
-                        className="home-featured-candidate"
-                        key={candidate.id}
-                        to={`/candidates/${candidate.id}`}
-                      >
-                        <span>새 후보</span>
-                        <h3>{candidate.itemName}</h3>
-                        <p>{candidate.storagePlace}에서 보관 중이에요.</p>
-                        <div>
-                          <small>적합도</small>
-                          <strong>{formatScore(candidate.totalScore)}점</strong>
-                        </div>
-                        <b>후보 확인하기</b>
-                      </Link>
-                    ))}
-                </section>
-              ) : (
-                homeQuery.data.activeSearchCards.length > 0 && (
-                  <div className="home-monitoring-card">
-                    <span aria-hidden="true">⌕</span>
-                    <div>
-                      <h2>새로운 후보를 확인하고 있어요.</h2>
-                      <p>후보가 발견되면 알림으로 바로 알려드릴게요.</p>
-                    </div>
-                  </div>
-                )
-              )}
-
-              <section className="home-section" aria-labelledby="active-search-title">
-                <div className="home-section-heading">
-                  <h2 id="active-search-title">진행 중인 수색</h2>
-                  <Link to="/search-cards">전체보기</Link>
-                </div>
-
-                {homeQuery.data.activeSearchCards.length === 0 ? (
-                  <HomeEmpty
-                    title="진행 중인 수색이 없어요."
-                    description="수색 탭에서 잃어버린 물건을 등록하면 이곳에 진행 상황이 표시돼요."
-                  />
-                ) : (
-                  <div className="home-card-list">
-                    {homeQuery.data.activeSearchCards.slice(0, 2).map((searchCard) => {
-                      const newCandidateCount = homeQuery.data.newCandidates.filter(
-                        (candidate) => candidate.searchCardId === searchCard.id && candidate.isNew,
-                      ).length
-
-                      return (
-                        <Link
-                          className="search-summary-card"
-                          key={searchCard.id}
-                          to={`/search-cards/${searchCard.id}/candidates`}
-                        >
-                          <div className="search-summary-top">
-                            <span className="home-badge">
-                              수색 중 · {formatDaysRemaining(searchCard.daysRemaining)}
-                            </span>
-                            <span className="search-summary-action">
-                              {newCandidateCount > 0 && (
-                                <b aria-label={`새 후보 ${newCandidateCount}개`}>!</b>
-                              )}
-                              <i aria-hidden="true">›</i>
-                            </span>
-                          </div>
-                          <h3>{searchCard.itemName}</h3>
-                          <p>
-                            {formatLostDate(searchCard.lostDate)} · {searchCard.lostPlaceName}
-                          </p>
-                          <div className="search-summary-score">
-                            <span>최고 적합도</span>
-                            <strong>
-                              {searchCard.bestCandidateScore === null
-                                ? '아직 없음'
-                                : `${formatScore(searchCard.bestCandidateScore)}점`}
-                            </strong>
-                          </div>
-                        </Link>
-                      )
-                    })}
-                  </div>
-                )}
-              </section>
-            </>
+          {home.isError && (
+            <div className="home-error" role="alert">
+              <CircleAlert aria-hidden="true" />
+              <h1>홈 정보를 불러오지 못했어요.</h1>
+              <p>{home.error.message || '잠시 후 다시 시도해 주세요.'}</p>
+              <button type="button" onClick={() => home.refetch()} disabled={home.isFetching}>
+                {home.isFetching ? '다시 불러오는 중…' : '다시 시도'}
+              </button>
+            </div>
           )}
+          {empty && (
+            <div className="home-empty">
+              <h1>
+                어떤 물건을
+                <br />
+                잃어버리셨나요?
+              </h1>
+              <p>
+                사진이 없어도 기억나는 특징만으로
+                <br />
+                수색을 시작할 수 있어요.
+              </p>
+              <img src="/lost-items.webp" alt="" width="506" height="506" />
+              <Link
+                viewTransition
+                className="primary-button"
+                to="/search-cards/new"
+                state={fromHome}
+              >
+                <Plus size={20} aria-hidden="true" /> 잃어버린 물건 등록
+              </Link>
+            </div>
+          )}
+          {home.data && !empty && <HomeUpdates summary={home.data} />}
         </div>
-
         <HomeBottomNavigation
           active="home"
-          unreadNotificationCount={homeQuery.data?.unreadNotificationCount ?? 0}
+          unreadNotificationCount={home.data?.unreadNotificationCount}
         />
       </section>
     </main>
   )
 }
 
-function HomeLoading() {
+function HomeUpdates({ summary }: { summary: HomeSummary }) {
+  const fresh = summary.newCandidates.filter((candidate) => candidate.isNew)
+  const best = fresh.reduce<NewCandidateSummary | undefined>(
+    (top, c) => (!top || c.totalScore > top.totalScore ? c : top),
+    undefined,
+  )
   return (
-    <div className="home-loading" aria-label="홈 정보를 불러오는 중" aria-busy="true">
-      <span />
-      <span />
-      <span />
-    </div>
+    <>
+      {best ? (
+        <>
+          <h1>새로운 후보가 있어요</h1>
+          <FeaturedCandidate key={best.id} candidate={best} />
+        </>
+      ) : (
+        <>
+          <h1>계속 수색하고 있어요</h1>
+          <div className="home-monitoring">
+            <Radar size={32} aria-hidden="true" />
+            <p>
+              새로 등록된 경찰청 습득물과 비교해
+              <br />
+              비슷한 후보가 생기면 알려드려요.
+            </p>
+          </div>
+        </>
+      )}
+      {summary.activeSearchCards.length > 0 && (
+        <section aria-labelledby="active-search-title">
+          <div className="home-section-heading">
+            <h2 id="active-search-title">진행 중인 수색</h2>
+            <Link viewTransition to="/search-cards">
+              전체 보기 <ChevronRight size={15} aria-hidden="true" />
+            </Link>
+          </div>
+          <div className="home-card-list">
+            {summary.activeSearchCards.slice(0, 2).map((card) => {
+              const hasFresh = fresh.some((c) => c.searchCardId === card.id)
+              const [, month, day] = card.lostDate.split('-').map(Number)
+              const date = month && day ? month + '월 ' + day + '일' : card.lostDate
+              const days = card.daysRemaining <= 0 ? '오늘 종료' : card.daysRemaining + '일 남음'
+              return (
+                <article key={card.id}>
+                  <Link
+                    viewTransition
+                    to={'/search-cards/' + card.id}
+                    state={fromHome}
+                    className="home-card-detail"
+                  >
+                    <div>
+                      <h3>{card.itemName}</h3>
+                      <small>{[date, card.lostPlaceName].filter(Boolean).join(' · ')}</small>
+                    </div>
+                    <span>{days}</span>
+                    <ChevronRight size={18} aria-hidden="true" />
+                  </Link>
+                  <Link
+                    viewTransition
+                    to={'/search-cards/' + card.id + '/candidates'}
+                    state={fromHome}
+                    className="home-card-candidates"
+                  >
+                    <span>
+                      {card.bestCandidateScore == null
+                        ? '아직 후보가 없어요'
+                        : '최고 적합도 ' + Math.round(card.bestCandidateScore) + '점'}
+                    </span>
+                    <strong>{hasFresh && <b role="img" aria-label="새 후보" />} 후보 보기</strong>
+                  </Link>
+                </article>
+              )
+            })}
+          </div>
+        </section>
+      )}
+    </>
   )
 }
 
-function HomeError({
-  message,
-  isRetrying,
-  onRetry,
-}: {
-  message: string
-  isRetrying: boolean
-  onRetry: () => void
-}) {
+function FeaturedCandidate({ candidate }: { candidate: NewCandidateSummary }) {
+  // The read receipt belongs to the detail page. Only fetch the photo here.
+  const photo = useQuery({
+    queryKey: ['candidate', candidate.id],
+    queryFn: () => getCandidateDetail(candidate.id),
+    select: (detail) => detail.policeItem.imageUrl,
+    retry: false,
+  })
   return (
-    <div className="home-state-card" role="alert">
-      <span className="home-state-symbol" aria-hidden="true">
-        !
-      </span>
-      <h2>홈 정보를 불러오지 못했어요.</h2>
-      <p>{message}</p>
-      <button type="button" onClick={onRetry} disabled={isRetrying}>
-        {isRetrying ? '다시 불러오는 중...' : '다시 시도'}
-      </button>
-    </div>
+    <Link
+      viewTransition
+      className="home-featured"
+      to={'/candidates/' + candidate.id}
+      state={fromHome}
+    >
+      <div className="home-featured-photo">
+        {!photo.isPending && (
+          <CandidateImage imageUrl={photo.data ?? null} itemName={candidate.itemName} />
+        )}
+      </div>
+      <div className="home-featured-copy">
+        <span>적합도 {Math.round(candidate.totalScore)}점</span>
+        <h2>{candidate.itemName}</h2>
+        <p>{candidate.storagePlace}</p>
+      </div>
+      <strong>
+        후보 확인하기 <ChevronRight size={18} aria-hidden="true" />
+      </strong>
+    </Link>
   )
-}
-
-function HomeEmpty({ title, description }: { title: string; description: string }) {
-  return (
-    <div className="home-empty-card">
-      <span aria-hidden="true">⌕</span>
-      <h3>{title}</h3>
-      <p>{description}</p>
-    </div>
-  )
-}
-
-function formatDaysRemaining(daysRemaining: number) {
-  if (daysRemaining <= 0) return 'D-DAY'
-  return `D-${daysRemaining}`
-}
-
-function formatLostDate(date: string) {
-  const [, month, day] = date.split('-').map(Number)
-  if (!month || !day) return date
-  return `${month}월 ${day}일`
-}
-
-function formatScore(score: number) {
-  return Math.round(score)
-}
-
-function getErrorMessage(error: unknown) {
-  return error instanceof Error ? error.message : '잠시 후 다시 시도해 주세요.'
 }
