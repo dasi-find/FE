@@ -54,7 +54,9 @@ describe('ProfilePage', () => {
     })
     renderProfile()
 
-    const nameInput = await screen.findByDisplayValue('민준')
+    const nameInput = await screen.findByRole('textbox', { name: '이름' })
+    expect(nameInput).toHaveValue('민준')
+    expect(nameInput).toHaveAttribute('placeholder', '실명 또는 닉네임')
     expect(screen.getByRole('link', { name: '내 정보' })).toHaveAttribute('aria-current', 'page')
     expect(screen.getByDisplayValue('hello@example.com')).toHaveAttribute('readonly')
     await user.clear(nameInput)
@@ -71,17 +73,22 @@ describe('ProfilePage', () => {
     expect(getCurrentUser()?.name).toBe('다시찾음')
   })
 
-  it('표시명 길이를 검증하고 잘못된 요청을 보내지 않는다', async () => {
+  it.each([
+    ['   ', '실명 또는 닉네임을 입력해 주세요.'],
+    ['가'.repeat(51), '이름은 50자 이하로 입력해 주세요.'],
+  ])('이름 입력이 잘못되면 저장하지 않고 "%s" 입력값을 유지한다', async (name, message) => {
     const user = userEvent.setup()
     mockedGetMyProfile.mockResolvedValue(profile)
     renderProfile()
 
     const nameInput = await screen.findByDisplayValue('민준')
     await user.clear(nameInput)
-    await user.type(nameInput, '가')
+    await user.click(nameInput)
+    await user.paste(name)
     await user.click(screen.getByRole('button', { name: '변경사항 저장' }))
 
-    expect(screen.getByText('표시명은 2자 이상 50자 이하로 입력해 주세요.')).toBeInTheDocument()
+    expect(nameInput).toHaveValue(name)
+    expect(nameInput).toHaveAccessibleDescription(message)
     expect(mockedUpdateMyProfile).not.toHaveBeenCalled()
   })
 

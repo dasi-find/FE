@@ -5,6 +5,7 @@ import { useNavigate } from 'react-router-dom'
 
 import { clearAccessToken } from '../api/accessTokenStore'
 import { logout } from '../features/auth/api/authApi'
+import { nameSchema } from '../features/auth/model/authSchemas'
 import { updateCurrentUser } from '../features/auth/model/authSessionStore'
 import { HomeBottomNavigation } from '../features/home/components/HomeBottomNavigation'
 import {
@@ -105,14 +106,14 @@ function ProfileForm({ profile }: { profile: UserProfile }) {
 
   const submit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
-    const trimmedName = name.trim()
-    if (trimmedName.length < 2 || trimmedName.length > 50) {
-      setNameError('표시명은 2자 이상 50자 이하로 입력해 주세요.')
+    const result = nameSchema.safeParse(name)
+    if (!result.success) {
+      setNameError(result.error.issues[0].message)
       return
     }
 
     setNameError('')
-    updateMutation.mutate({ name: trimmedName, emailNotificationEnabled })
+    updateMutation.mutate({ name: result.data, emailNotificationEnabled })
   }
 
   return (
@@ -124,12 +125,12 @@ function ProfileForm({ profile }: { profile: UserProfile }) {
 
       <div className="profile-group">
         <label className="profile-row">
-          <span>표시명</span>
+          <span>이름</span>
           <input
             type="text"
             autoComplete="nickname"
+            placeholder="실명 또는 닉네임"
             value={name}
-            maxLength={50}
             aria-invalid={Boolean(nameError)}
             aria-describedby={nameError ? 'profile-name-error' : undefined}
             onChange={(event) => {

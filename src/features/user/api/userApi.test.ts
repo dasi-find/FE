@@ -32,7 +32,7 @@ describe('userApi', () => {
     expect(mockedGet).toHaveBeenCalledWith('/v1/users/me')
   })
 
-  it('표시명과 이메일 알림 설정을 수정한다', async () => {
+  it('이름과 이메일 알림 설정을 수정한다', async () => {
     const request = { name: '새 이름', emailNotificationEnabled: false }
     mockedPatch.mockResolvedValue({
       data: {
