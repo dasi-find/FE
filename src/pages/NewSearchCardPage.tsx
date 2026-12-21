@@ -1,9 +1,13 @@
-import { useQueryClient } from '@tanstack/react-query'
+import { skipToken, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Check, ChevronLeft, ChevronRight, ImagePlus, RefreshCw, X } from 'lucide-react'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Link, useLocation } from 'react-router-dom'
 
 import { useBack } from '../app/router/useBack'
+import {
+  startCandidateCheck,
+  useCheckingCandidates,
+} from '../features/candidate/api/candidateCheck'
 import {
   createSearchCard,
   deleteSearchCardImage,
@@ -13,6 +17,7 @@ import {
   type CreatedSearchCard,
   type SearchCardAnalysis,
   type SearchCardAnalysisRequest,
+  type SearchCardDetail,
 } from '../features/searchCard/api/searchCardApi'
 import {
   getLostTimes,
@@ -204,6 +209,7 @@ export function NewSearchCardPage() {
         analysisId: analysis.analysisId,
         material: details.data.material || null,
       })
+      if (!result.initialCandidateCount) startCandidateCheck(queryClient, result.searchCardId)
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: ['home-summary'] }),
         queryClient.invalidateQueries({ queryKey: ['search-cards'] }),
@@ -575,35 +581,35 @@ function AnalysisStep({
 }
 
 function SearchStartedStep({ card }: { card: CreatedSearchCard }) {
+  const checking = useCheckingCandidates(card.searchCardId)
+  const detail = useQuery<SearchCardDetail>({
+    queryKey: ['search-card', card.searchCardId],
+    queryFn: skipToken,
+  })
+  const count = detail.data?.candidateCount ?? card.initialCandidateCount
   return (
     <div className="search-complete">
       <span aria-hidden="true">
         <Check size={44} strokeWidth={2.8} />
       </span>
       <h1 tabIndex={-1}>수색카드를 등록했어요.</h1>
-      <p>내 수색에서 카드와 추천 후보를 확인할 수 있어요.</p>
-      {card.initialCandidateCount > 0 ? (
-        <Link
-          viewTransition
-          replace
-          className="search-complete-candidates"
-          to={`/search-cards/${card.searchCardId}/candidates`}
-        >
-          현재 확인할 후보 {card.initialCandidateCount}개
-          <ChevronRight size={18} aria-hidden="true" />
-        </Link>
-      ) : (
-        <Link
-          viewTransition
-          replace
-          className="search-complete-candidates"
-          to={`/search-cards/${card.searchCardId}`}
-        >
-          등록한 수색카드 보기
-          <ChevronRight size={18} aria-hidden="true" />
-        </Link>
-      )}
-      <Link viewTransition replace className="search-primary-button" to="/home">
+      <p role="status">
+        {count > 0
+          ? '등록한 물건과 비슷한 경찰 습득물 후보가 있어요.'
+          : checking
+            ? '경찰 습득물 중 비슷한 후보가 있는지 확인하고 있어요.'
+            : '새로운 후보가 생기면 내 수색에서 확인할 수 있어요.'}
+      </p>
+      <Link
+        viewTransition
+        replace
+        className="search-primary-button"
+        to={`/search-cards/${card.searchCardId}${count > 0 ? '/candidates' : ''}`}
+      >
+        {count > 0 ? `현재 확인할 후보 ${count}개` : '등록한 수색카드 보기'}
+        <ChevronRight size={18} aria-hidden="true" />
+      </Link>
+      <Link viewTransition replace className="search-secondary-button" to="/home">
         홈으로 돌아가기
       </Link>
     </div>

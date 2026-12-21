@@ -487,8 +487,7 @@
   justify-content: space-between;
   margin-bottom: 8px;
 }
-.search-analysis-heading button,
-.search-complete-candidates {
+.search-analysis-heading button {
   display: inline-flex;
   align-items: center;
   gap: 6px;
@@ -558,9 +557,7 @@
 }
 .search-complete .search-primary-button {
   margin-top: auto;
-}
-.search-complete > :nth-last-child(2) {
-  margin-bottom: 26px;
+  margin-bottom: 4px;
 }
 
 /* Search archive */

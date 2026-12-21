@@ -5,6 +5,7 @@ import { Link, useLocation, useNavigate, useParams } from 'react-router-dom'
 
 import { BackLink } from '../app/router/BackLink'
 import { removeSearchCardCandidates } from '../features/candidate/api/candidateCache'
+import { stopCandidateCheck, useCheckingCandidates } from '../features/candidate/api/candidateCheck'
 import {
   closeSearchCard,
   deleteSearchCard,
@@ -83,7 +84,7 @@ export function SearchCardDetailPage() {
             </div>
           )}
 
-          {isValidId && searchCardQuery.isError && (
+          {isValidId && searchCardQuery.isError && !searchCardQuery.data && (
             <SearchCardDetailState
               title="수색카드를 불러오지 못했어요."
               description="잠시 후 다시 시도해 주세요."
@@ -110,9 +111,11 @@ function SearchCardDetailContent({ searchCard }: { searchCard: SearchCardDetail 
   const { analysis, candidateCount, unreadCandidateCount } = searchCard
   const showUnread = candidateCount == null && unreadCandidateCount != null
   const count = candidateCount ?? unreadCandidateCount
+  const checking = useCheckingCandidates(searchCard.id)
   const closeMutation = useMutation({
     mutationFn: () => closeSearchCard(searchCard.id),
     onSuccess: async (closedSearchCard) => {
+      stopCandidateCheck(queryClient, searchCard.id)
       queryClient.setQueryData<SearchCardDetail>(['search-card', searchCard.id], (current) =>
         current ? { ...current, status: closedSearchCard.status } : current,
       )
@@ -126,6 +129,7 @@ function SearchCardDetailContent({ searchCard }: { searchCard: SearchCardDetail 
   const foundMutation = useMutation({
     mutationFn: (reason: FoundReason) => markSearchCardFound(searchCard.id, reason),
     onSuccess: async (foundSearchCard) => {
+      stopCandidateCheck(queryClient, searchCard.id)
       queryClient.setQueryData<SearchCardDetail>(['search-card', searchCard.id], (current) =>
         current ? { ...current, status: foundSearchCard.status } : current,
       )
@@ -139,6 +143,7 @@ function SearchCardDetailContent({ searchCard }: { searchCard: SearchCardDetail 
   const deleteMutation = useMutation({
     mutationFn: () => deleteSearchCard(searchCard.id),
     onSuccess: async () => {
+      stopCandidateCheck(queryClient, searchCard.id)
       removeSearchCardCandidates(queryClient, searchCard.id)
       queryClient.removeQueries({ queryKey: ['search-card', searchCard.id], exact: true })
       await Promise.all([
@@ -177,7 +182,13 @@ function SearchCardDetailContent({ searchCard }: { searchCard: SearchCardDetail 
         </div>
         <div>
           <span>{showUnread ? '미확인 후보' : '전체 후보'}</span>
-          <strong>{count == null ? '—' : `${count}개`}</strong>
+          <strong aria-live="polite">
+            {checking && !count && searchCard.status === 'ACTIVE'
+              ? '확인 중'
+              : count == null
+                ? '—'
+                : `${count}개`}
+          </strong>
         </div>
         <div>
           <span>수색 만료일</span>

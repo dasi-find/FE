@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { render, screen } from '@testing-library/react'
+import { act, fireEvent, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -7,15 +7,18 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   createSearchCard,
   deleteSearchCardImage,
+  getSearchCard,
   getSearchCardAnalysis,
   requestSearchCardAnalysis,
   uploadSearchCardImage,
+  type SearchCardDetail,
 } from '../features/searchCard/api/searchCardApi'
 import { NewSearchCardPage } from './NewSearchCardPage'
 
 vi.mock('../features/searchCard/api/searchCardApi', () => ({
   uploadSearchCardImage: vi.fn(),
   deleteSearchCardImage: vi.fn(),
+  getSearchCard: vi.fn(),
   getSearchCardAnalysis: vi.fn(),
   requestSearchCardAnalysis: vi.fn(),
   createSearchCard: vi.fn(),
@@ -52,6 +55,7 @@ vi.mock('../features/searchCard/components/KakaoPlacePicker', () => ({
 
 const mockedUpload = vi.mocked(uploadSearchCardImage)
 const mockedDeleteImage = vi.mocked(deleteSearchCardImage)
+const mockedGetCard = vi.mocked(getSearchCard)
 const mockedGetAnalysis = vi.mocked(getSearchCardAnalysis)
 const mockedAnalysis = vi.mocked(requestSearchCardAnalysis)
 const mockedCreate = vi.mocked(createSearchCard)
@@ -69,7 +73,7 @@ const textAnalysis = {
 }
 
 async function reviewCard(user: ReturnType<typeof userEvent.setup>, files: File[] = []) {
-  renderPage()
+  const client = renderPage()
   await user.click(screen.getByRole('button', { name: '지갑' }))
   await user.type(screen.getByLabelText('물품명'), '카드지갑')
   await user.type(screen.getByLabelText('대표 색상'), '남색')
@@ -82,12 +86,14 @@ async function reviewCard(user: ReturnType<typeof userEvent.setup>, files: File[
   await user.click(screen.getByRole('button', { name: '테스트 장소 선택' }))
   await user.click(screen.getByRole('button', { name: '입력 내용 확인하기' }))
   await screen.findByRole('heading', { name: '특징을 정리했어요.' })
+  return client
 }
 
 describe('NewSearchCardPage', () => {
   beforeEach(() => {
     mockedUpload.mockReset()
     mockedDeleteImage.mockReset()
+    mockedGetCard.mockReset()
     mockedGetAnalysis.mockReset()
     mockedAnalysis.mockReset()
     mockedCreate.mockReset().mockResolvedValue({
@@ -216,9 +222,43 @@ describe('NewSearchCardPage', () => {
     expect(
       await screen.findByRole('heading', { name: '수색카드를 등록했어요.' }),
     ).toBeInTheDocument()
-    expect(screen.getByText('현재 확인할 후보 3개')).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: '현재 확인할 후보 3개' })).toHaveAttribute(
+      'href',
+      '/search-cards/12/candidates',
+    )
+    expect(mockedGetCard).not.toHaveBeenCalled()
     expect(queryClient.getQueryState(['home-summary'])?.isInvalidated).toBe(true)
     expect(queryClient.getQueryState(['search-cards', 'ACTIVE', 0])?.isInvalidated).toBe(true)
+  })
+
+  it('처음에 후보가 없어도 저장된 후보가 생기면 다시 등록하지 않고 목록으로 연결한다', async () => {
+    const user = userEvent.setup()
+    mockedAnalysis.mockResolvedValue(textAnalysis)
+    const client = await reviewCard(user)
+    const card = { id: 12, status: 'ACTIVE', candidateCount: 0 } as SearchCardDetail
+    mockedGetCard.mockResolvedValueOnce(card).mockResolvedValue({ ...card, candidateCount: 2 })
+    vi.useFakeTimers()
+    try {
+      await act(async () => {
+        fireEvent.click(screen.getByRole('button', { name: '이 내용으로 수색 시작' }))
+      })
+      expect(screen.getByRole('status')).toHaveTextContent('비슷한 후보가 있는지 확인')
+      client.setQueryData(['home-summary'], {})
+      client.setQueryData(['search-cards', 'ACTIVE', 0], {})
+      client.setQueryData(['candidates', 12], { pages: [] })
+      await act(async () => vi.advanceTimersByTimeAsync(3005))
+      expect(screen.getByRole('link', { name: '현재 확인할 후보 2개' })).toHaveAttribute(
+        'href',
+        '/search-cards/12/candidates',
+      )
+      expect(mockedGetCard).toHaveBeenCalledTimes(2)
+      expect(mockedCreate).toHaveBeenCalledOnce()
+      expect(client.getQueryState(['home-summary'])?.isInvalidated).toBe(true)
+      expect(client.getQueryState(['search-cards', 'ACTIVE', 0])?.isInvalidated).toBe(true)
+      expect(client.getQueryState(['candidates', 12])?.isInvalidated).toBe(true)
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('사진 없이 분석한 원문을 유지하고 확인 화면에서 수정한 값으로 등록한다', async () => {

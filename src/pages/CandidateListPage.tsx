@@ -6,6 +6,7 @@ import {
   type CandidateFeedbackValue,
   type CandidateSummary,
 } from '../features/candidate/api/candidateApi'
+import { useCheckingCandidates } from '../features/candidate/api/candidateCheck'
 
 import {
   CandidateHeader,
@@ -25,6 +26,7 @@ export function CandidateListPage() {
   const { searchCardId } = useParams()
   const parsedSearchCardId = Number(searchCardId)
   const isValidId = Number.isSafeInteger(parsedSearchCardId) && parsedSearchCardId > 0
+  const checking = useCheckingCandidates(parsedSearchCardId)
   const { state } = useLocation()
   const cardPath = `/search-cards/${parsedSearchCardId}`
   const backTo =
@@ -68,10 +70,18 @@ export function CandidateListPage() {
               disabled={candidateQuery.isFetching}
             />
           )}
-          {candidates?.length === 0 && (
+          {!candidateQuery.isError && candidates?.length === 0 && (
             <CandidateState
-              title="아직 찾은 후보가 없어요."
-              description="새로운 후보가 등록되면 이 목록에서 확인할 수 있어요."
+              title={
+                checking || candidateQuery.isFetching
+                  ? '비슷한 후보를 확인하고 있어요.'
+                  : '아직 표시할 후보가 없어요.'
+              }
+              description={
+                checking || candidateQuery.isFetching
+                  ? '추천 후보가 생기면 이 목록에 자동으로 표시돼요.'
+                  : '새로운 후보가 등록되면 이 목록에서 확인할 수 있어요.'
+              }
             />
           )}
           {candidates && candidates.length > 0 && (
@@ -144,7 +154,7 @@ function CandidateRow({
           {candidate.feedback && <span>{feedbackLabels[candidate.feedback]}</span>}
         </div>
         <h2>{candidate.itemName}</h2>
-        <p>{candidate.storagePlace}</p>
+        <p>{candidate.storagePlace || '보관기관 정보 없음'}</p>
         {candidate.foundDate && (
           <time dateTime={candidate.foundDate}>
             {candidate.foundDate.replaceAll('-', '.')} 습득

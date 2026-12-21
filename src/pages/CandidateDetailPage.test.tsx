@@ -82,6 +82,24 @@ describe('CandidateDetailPage', () => {
     await waitFor(() => expect(mockedMarkCandidateViewed).toHaveBeenCalledWith(301))
   })
 
+  it('개별 원문이 없으면 관리번호와 경찰민원24 습득물 검색 링크를 구분한다', async () => {
+    mockedGetCandidateDetail.mockResolvedValue({
+      ...candidateDetail,
+      policeItem: { ...candidateDetail.policeItem, originalUrl: null },
+    })
+    mockedMarkCandidateViewed.mockResolvedValue({
+      candidateId: 301,
+      viewedAt: '2026-08-27T15:00:00',
+    })
+    renderPage()
+    expect(await screen.findByText('F20260818-0142')).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: '경찰민원24에서 습득물 검색' })).toHaveAttribute(
+      'href',
+      'https://minwon24.police.go.kr/cvlcpt/cvlcptAply.do?cvlcptId=MW-201',
+    )
+    expect(screen.queryByText(/원문 확인/)).not.toBeInTheDocument()
+  })
+
   it('0~1 범위의 항목별 점수를 100점 기준으로 표시하고 누락된 값과 0점을 구분한다', async () => {
     mockedGetCandidateDetail.mockResolvedValue({
       ...candidateDetail,

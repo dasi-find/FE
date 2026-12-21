@@ -1,9 +1,10 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { render, screen } from '@testing-library/react'
+import { act, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { startCandidateCheck } from '../features/candidate/api/candidateCheck'
 import {
   closeSearchCard,
   deleteSearchCard,
@@ -146,6 +147,29 @@ describe('SearchCardDetailPage', () => {
     expect(await screen.findByText('0개')).toBeInTheDocument()
     expect(screen.queryByRole('img')).not.toBeInTheDocument()
     expect(screen.getByText('—')).toBeInTheDocument()
+  })
+
+  it('후보를 기다리는 수색카드에서 확인 중 표시를 실제 건수와 점수로 갱신한다', async () => {
+    const client = new QueryClient({ defaultOptions: { queries: { staleTime: 30_000 } } })
+    client.setQueryData(['search-card', 12], {
+      ...searchCard,
+      unreadCandidateCount: undefined,
+      candidateCount: 0,
+      bestCandidateScore: null,
+    })
+    mockedGetSearchCard.mockResolvedValue({ ...searchCard, candidateCount: 2 })
+    vi.useFakeTimers()
+    try {
+      startCandidateCheck(client, 12)
+      renderPage('/search-cards/12', undefined, client)
+      expect(screen.getByText('확인 중')).toBeInTheDocument()
+      await act(async () => vi.advanceTimersByTimeAsync(1100))
+      expect(screen.getByText('2개')).toBeInTheDocument()
+      expect(screen.getByText('82점')).toBeInTheDocument()
+      expect(screen.queryByText('확인 중')).not.toBeInTheDocument()
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('찾은 방법을 고르고 확인하면 찾음 완료로 상태를 갱신한다', async () => {
@@ -314,10 +338,12 @@ describe('SearchCardDetailPage', () => {
   })
 })
 
-function renderPage(initialEntry: string, from?: string) {
-  const queryClient = new QueryClient({
-    defaultOptions: { queries: { retry: false, gcTime: Infinity } },
-  })
+function renderPage(initialEntry: string, from?: string, client?: QueryClient) {
+  const queryClient =
+    client ??
+    new QueryClient({
+      defaultOptions: { queries: { retry: false, gcTime: Infinity } },
+    })
 
   render(
     <QueryClientProvider client={queryClient}>

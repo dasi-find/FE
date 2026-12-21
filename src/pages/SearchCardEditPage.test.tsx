@@ -144,6 +144,7 @@ describe('SearchCardEditPage', () => {
     expect(await screen.findByText('상세 화면')).toBeInTheDocument()
     expect(mockedGetSearchCard).toHaveBeenCalledTimes(2)
     expect(client.getQueryData(['search-card', 12])).toEqual(updated)
+    expect(client.getQueryData(['candidate-check', 12])).toBeUndefined()
   })
 
   it('텍스트 분석으로 다른 재질이 제안돼도 사용자가 확정한 재질을 저장한다', async () => {
@@ -194,6 +195,11 @@ describe('SearchCardEditPage', () => {
   it('수정한 카드의 이전 후보 목록과 상세만 캐시에서 제거한다', async () => {
     const user = userEvent.setup()
     mockedGetSearchCard.mockResolvedValue(searchCard)
+    mockedUpdateSearchCard.mockResolvedValueOnce({
+      searchCardId: 12,
+      status: 'ACTIVE',
+      rematchScheduled: true,
+    })
     const client = renderPage('/search-cards/12/edit')
     client.setQueryData(['candidates', 12], { pages: [] })
     client.setQueryData(['candidate', 301], { searchCardId: 12 })
@@ -207,6 +213,8 @@ describe('SearchCardEditPage', () => {
     expect(client.getQueryData(['candidate', 301])).toBeUndefined()
     expect(client.getQueryData(['candidates', 13])).toEqual({ pages: [] })
     expect(client.getQueryData(['candidate', 302])).toEqual({ searchCardId: 13 })
+    expect(client.getQueryData(['candidate-check', 12])).toBeTruthy()
+    client.clear()
   })
 
   it.each(['분석', '수정'])('%s 실패 시 상세 캐시와 입력한 내용을 유지한다', async (step) => {
