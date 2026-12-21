@@ -8,6 +8,20 @@ import {
 } from './searchCardSchemas'
 
 describe('searchCardSchemas', () => {
+  it.each([', ， ,', '검정, 남색，검정 ', '가'.repeat(51)])(
+    '비어 있거나 중복되거나 너무 긴 색상 입력을 거절한다 (%s)',
+    (colors) => {
+      expect(
+        basicInfoSchema.safeParse({
+          category: 'WALLET',
+          itemName: '지갑',
+          colors,
+          brand: '',
+        }).success,
+      ).toBe(false)
+    },
+  )
+
   it('분석 요청의 문자열과 색상 개수 제한을 검증한다', () => {
     expect(
       basicInfoSchema.safeParse({

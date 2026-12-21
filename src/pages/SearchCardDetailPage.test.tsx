@@ -119,6 +119,18 @@ describe('SearchCardDetailPage', () => {
     expect(screen.queryByText('미확인 후보')).not.toBeInTheDocument()
   })
 
+  it('수정 후 저장한 특징과 텍스트 분석 당시의 설명을 구분한다', async () => {
+    mockedGetSearchCard.mockResolvedValue({
+      ...searchCard,
+      analysis: { features: ['흰색 실', '밥과 은색 로고'], modelVersion: 'text-rules-v1' },
+    })
+    renderPage('/search-cards/12')
+
+    expect(await screen.findByText('모서리에 작은 흠집이 있어요.')).toBeInTheDocument()
+    expect(screen.getByText('입력 당시의 텍스트 분석 결과')).toBeInTheDocument()
+    expect(screen.getByText('흰색 실밥과 은색 로고')).toBeInTheDocument()
+  })
+
   it('빈 사진 목록과 후보 0개를 표시한다', async () => {
     mockedGetSearchCard.mockResolvedValue({
       ...searchCard,

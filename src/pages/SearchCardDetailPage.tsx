@@ -14,6 +14,10 @@ import {
   type SearchCardDetail,
 } from '../features/searchCard/api/searchCardApi'
 import { SearchPhoto, SearchStatus } from '../features/searchCard/components/SearchCardSummary'
+import {
+  formatAnalysisFeatures,
+  isTextAnalysis,
+} from '../features/searchCard/model/searchCardAnalysis'
 import { categoryOptions } from '../features/searchCard/model/searchCardDraft'
 
 const foundReasons: { value: FoundReason; label: string }[] = [
@@ -230,14 +234,18 @@ function SearchCardDetailContent({ searchCard }: { searchCard: SearchCardDetail 
         </p>
       </DetailSection>
 
-      <DetailSection title="AI 분석 결과">
+      <DetailSection
+        title={
+          analysis && isTextAnalysis(analysis) ? '입력 당시의 텍스트 분석 결과' : 'AI 분석 결과'
+        }
+      >
         {analysis ? (
           <dl className="search-card-detail-grid">
             {analysis.itemName && <DetailRow label="분석 종류" value={analysis.itemName} />}
             {analysis.colors && (
               <DetailRow label="분석 색상" value={analysis.colors.join(' · ') || '정보 없음'} />
             )}
-            <DetailRow label="추출 특징" value={analysis.features.join(' · ') || '정보 없음'} />
+            <DetailRow label="추출 특징" value={formatAnalysisFeatures(analysis) || '정보 없음'} />
             {analysis.ocrText !== undefined && (
               <DetailRow label="추출 문자" value={analysis.ocrText || '정보 없음'} />
             )}

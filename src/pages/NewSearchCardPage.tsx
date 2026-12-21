@@ -1,5 +1,5 @@
 import { useQueryClient } from '@tanstack/react-query'
-import { Check, ChevronLeft, ChevronRight, ImagePlus, RefreshCw, Sparkles, X } from 'lucide-react'
+import { Check, ChevronLeft, ChevronRight, ImagePlus, RefreshCw, X } from 'lucide-react'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Link, useLocation } from 'react-router-dom'
 
@@ -19,9 +19,15 @@ import {
   initialSearchCardDraft,
   parseColors,
   type SearchCardDraft,
+  type SearchCardDraftImage,
 } from '../features/searchCard/model/searchCardDraft'
 import {
+  isTextAnalysis,
+  formatAnalysisFeatures,
+} from '../features/searchCard/model/searchCardAnalysis'
+import {
   basicInfoSchema,
+  editableDetailsSchema,
   issuesByField,
   lostInfoSchema,
   MAX_SEARCH_CARD_IMAGE_BYTES,
@@ -35,6 +41,7 @@ import {
   FeatureField,
   FieldError,
   PlaceFields,
+  SearchInput,
   SearchSection,
   type SearchFieldsProps,
 } from '../features/searchCard/components/SearchCardFields'
@@ -50,7 +57,11 @@ export function NewSearchCardPage() {
   const [draft, setDraft] = useState<SearchCardDraft>(initialSearchCardDraft)
   const [errors, setErrors] = useState<FieldErrors>({})
   const [analysis, setAnalysis] = useState<SearchCardAnalysis | null>(null)
-  const [uploadedImageIds, setUploadedImageIds] = useState<number[]>([])
+  const [uploads, setUploads] = useState(() => new Map<SearchCardDraftImage, number>())
+  // An empty override means the user explicitly cleared the suggestion.
+  const [materialOverride, setMaterialOverride] = useState<string | null>(null)
+  const suggestedMaterial = analysis?.materials.length === 1 ? analysis.materials[0] : ''
+  const material = materialOverride ?? suggestedMaterial
   const [createdCard, setCreatedCard] = useState<CreatedSearchCard | null>(null)
   const [isSubmitting, setIsSubmitting] = useState(false)
   const [isRefreshingAnalysis, setIsRefreshingAnalysis] = useState(false)
@@ -114,6 +125,19 @@ export function NewSearchCardPage() {
   }
 
   const analyze = async () => {
+    // The review step also edits the draft, so going back can skip earlier validation.
+    const basic = basicInfoSchema.safeParse(draft)
+    if (!basic.success) {
+      setStep(1)
+      showErrors(issuesByField(basic.error))
+      return
+    }
+    const photo = photoFeatureSchema.safeParse(draft)
+    if (!photo.success) {
+      setStep(2)
+      showErrors(issuesByField(photo.error))
+      return
+    }
     const result = lostInfoSchema.safeParse(draft)
     if (!result.success) {
       showErrors(issuesByField(result.error))
@@ -123,28 +147,36 @@ export function NewSearchCardPage() {
     setErrors({})
     setSubmitError('')
     setIsSubmitting(true)
-    let pendingImageIds: number[] = []
+    const pendingImageIds: number[] = []
     try {
+      // Unchanged photos keep their draft object when returning to previous steps.
       const uploadResults = await Promise.allSettled(
-        draft.images.map(({ file, imageType }) => uploadSearchCardImage(file, imageType)),
+        draft.images.map(async (image) => {
+          const uploaded = uploads.get(image)
+          if (uploaded !== undefined) return uploaded
+          const { imageId } = await uploadSearchCardImage(image.file, image.imageType)
+          pendingImageIds.push(imageId)
+          return imageId
+        }),
       )
-      pendingImageIds = uploadResults.flatMap((uploadResult) =>
-        uploadResult.status === 'fulfilled' ? [uploadResult.value.imageId] : [],
-      )
-      const failedUpload = uploadResults.find(
-        (uploadResult): uploadResult is PromiseRejectedResult => uploadResult.status === 'rejected',
-      )
-      if (failedUpload) throw failedUpload.reason
+      const imageIds = uploadResults.map((result) => {
+        if (result.status === 'rejected') throw result.reason
+        return result.value
+      })
 
-      const nextAnalysis = await requestSearchCardAnalysis(
-        buildAnalysisPayload(draft, pendingImageIds),
+      const nextAnalysis = await requestSearchCardAnalysis(buildAnalysisPayload(draft, imageIds))
+      const nextUploads = new Map(draft.images.map((image, index) => [image, imageIds[index]]))
+      void Promise.allSettled(
+        [...uploads]
+          .filter(([image]) => !nextUploads.has(image))
+          .map(([, id]) => deleteSearchCardImage(id)),
       )
-      setUploadedImageIds(pendingImageIds)
+      setUploads(nextUploads)
       setAnalysis(nextAnalysis)
       setStep(4)
     } catch (error) {
       await Promise.allSettled(pendingImageIds.map((imageId) => deleteSearchCardImage(imageId)))
-      setSubmitError(getErrorMessage(error, 'AI 분석을 시작하지 못했어요.'))
+      setSubmitError(getErrorMessage(error, '입력한 내용을 분석하지 못했어요.'))
     } finally {
       setIsSubmitting(false)
     }
@@ -153,12 +185,24 @@ export function NewSearchCardPage() {
   const startSearch = async () => {
     if (!analysis) return
     setSubmitError('')
+    const basic = basicInfoSchema.safeParse(draft)
+    const details = editableDetailsSchema.safeParse({
+      material,
+      featureDescription: draft.featureDescription,
+    })
+    if (!basic.success || !details.success) {
+      showErrors({
+        ...(!basic.success ? issuesByField(basic.error) : {}),
+        ...(!details.success ? issuesByField(details.error) : {}),
+      })
+      return
+    }
     setIsSubmitting(true)
     try {
       const result = await createSearchCard({
-        ...buildAnalysisPayload(draft, uploadedImageIds),
+        ...buildAnalysisPayload(draft, [...uploads.values()]),
         analysisId: analysis.analysisId,
-        material: analysis.materials[0] ?? null,
+        material: details.data.material || null,
       })
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: ['home-summary'] }),
@@ -201,7 +245,7 @@ export function NewSearchCardPage() {
             >
               <ChevronLeft size={27} aria-hidden="true" />
             </button>
-            <strong>{step === 4 ? 'AI 분석 확인' : '수색카드 만들기'}</strong>
+            <strong>{step === 4 ? '수색카드 확인' : '수색카드 만들기'}</strong>
             {step <= 3 && (
               <>
                 <span>{step} / 3</span>
@@ -237,18 +281,25 @@ export function NewSearchCardPage() {
           {step === 3 && (
             <>
               <h1 tabIndex={-1}>언제, 어디에서 잃어버렸나요?</h1>
-              <SearchSection title="분실 날짜와 시간">
-                <DateTimeFields {...fields} />
-              </SearchSection>
-              <SearchSection title="분실 장소">
-                <PlaceFields {...fields} />
-              </SearchSection>
+              <fieldset className="search-location-fields" disabled={isSubmitting}>
+                <SearchSection title="분실 날짜와 시간">
+                  <DateTimeFields {...fields} />
+                </SearchSection>
+                <SearchSection title="분실 장소">
+                  <PlaceFields {...fields} />
+                </SearchSection>
+              </fieldset>
             </>
           )}
           {step === 4 && analysis && (
             <AnalysisStep
-              draft={draft}
+              {...fields}
               analysis={analysis}
+              material={material}
+              onMaterialChange={(value) => {
+                setMaterialOverride(value)
+                setErrors((current) => ({ ...current, material: '' }))
+              }}
               isSubmitting={isSubmitting}
               isRefreshing={isRefreshingAnalysis}
               onRefresh={refreshAnalysis}
@@ -279,8 +330,7 @@ export function NewSearchCardPage() {
                 disabled={isSubmitting}
                 onClick={analyze}
               >
-                <Sparkles size={19} aria-hidden="true" />
-                {isSubmitting ? '분석을 준비하고 있어요…' : 'AI로 분석하기'}
+                {isSubmitting ? '특징을 정리하고 있어요…' : '입력 내용 확인하기'}
               </button>
             )}
             {step === 4 && (
@@ -297,9 +347,9 @@ export function NewSearchCardPage() {
                   className="search-secondary-button"
                   type="button"
                   disabled={isSubmitting || isRefreshingAnalysis}
-                  onClick={() => setStep(1)}
+                  onClick={() => setStep(2)}
                 >
-                  입력 내용 수정
+                  사진·분실 정보 수정
                 </button>
               </>
             )}
@@ -421,55 +471,101 @@ function PhotoPreview({ file }: { file: File }) {
 
 function AnalysisStep({
   draft,
+  errors,
+  updateDraft,
   analysis,
+  material,
+  onMaterialChange,
   isSubmitting,
   isRefreshing,
   onRefresh,
-}: {
-  draft: SearchCardDraft
+}: SearchFieldsProps & {
   analysis: SearchCardAnalysis
+  material: string
+  onMaterialChange: (value: string) => void
   isSubmitting: boolean
   isRefreshing: boolean
   onRefresh: () => void
 }) {
+  const fields = { draft, errors, updateDraft }
+  const textOnly = isTextAnalysis(analysis)
   return (
     <>
       <h1 tabIndex={-1}>특징을 정리했어요.</h1>
+      <p className="search-review-note">
+        {textOnly && draft.images.length > 0
+          ? '사진은 첨부만 하고 입력한 글만 분석했어요. 아래 내용을 바로 수정할 수 있어요.'
+          : '수색카드에 저장할 내용을 확인하고 바로 수정할 수 있어요.'}
+      </p>
+      <fieldset className="search-form search-review-fields" disabled={isSubmitting}>
+        <BasicFields {...fields} />
+        <SearchInput
+          label="재질 (선택)"
+          value={material}
+          error={errors.material}
+          maxLength={100}
+          hint={
+            analysis.materials.length === 1 && material === analysis.materials[0]
+              ? '분석에서 제안한 재질이에요.'
+              : undefined
+          }
+          placeholder="예) 가죽"
+          onChange={onMaterialChange}
+        />
+        {analysis.materials.length > 1 && (
+          <div className="search-materials">
+            <span>추천 재질</span>
+            {analysis.materials.map((suggestion) => (
+              <button
+                key={suggestion}
+                type="button"
+                onClick={() => onMaterialChange(suggestion)}
+                aria-pressed={material === suggestion}
+              >
+                {suggestion}
+              </button>
+            ))}
+          </div>
+        )}
+        <FeatureField {...fields} />
+      </fieldset>
+      <p className="search-review-location">
+        {draft.lostDate} {formatLostTime(draft)} · {draft.placeName}
+      </p>
       <section className="search-analysis-section">
-        <div className="search-analysis-heading">
-          <h2>분석 결과</h2>
-          <button
-            type="button"
-            disabled={isSubmitting || isRefreshing}
-            onClick={onRefresh}
-            aria-label="최신 분석 결과 불러오기"
-          >
-            <RefreshCw size={16} aria-hidden="true" />
-            {isRefreshing ? '불러오는 중…' : '새로고침'}
-          </button>
-        </div>
-        <dl aria-live="polite">
-          <div>
-            <dt>종류</dt>
-            <dd>{analysis.itemName}</dd>
+        <details>
+          <summary>원래 분석 결과 보기</summary>
+          <div className="search-analysis-heading">
+            <h2>{textOnly ? '입력한 글 분석' : '분석 결과'}</h2>
+            <button
+              type="button"
+              disabled={isSubmitting || isRefreshing}
+              onClick={onRefresh}
+              aria-label="최신 분석 결과 불러오기"
+            >
+              <RefreshCw size={16} aria-hidden="true" />
+              {isRefreshing ? '불러오는 중…' : '새로고침'}
+            </button>
           </div>
-          <div>
-            <dt>색상</dt>
-            <dd>{analysis.colors.join(' · ') || parseColors(draft.colors).join(' · ')}</dd>
-          </div>
-          <div>
-            <dt>특징</dt>
-            <dd>
-              {analysis.features.join(' · ') || draft.featureDescription || '입력된 특징 없음'}
-            </dd>
-          </div>
-          <div>
-            <dt>분실 정보</dt>
-            <dd>
-              {draft.lostDate} {formatLostTime(draft)} · {draft.placeName}
-            </dd>
-          </div>
-        </dl>
+          <dl aria-live="polite">
+            <div>
+              <dt>종류</dt>
+              <dd>{analysis.itemName}</dd>
+            </div>
+            <div>
+              <dt>색상</dt>
+              <dd>{analysis.colors.join(' · ') || '정보 없음'}</dd>
+            </div>
+            <div>
+              <dt>제안 재질</dt>
+              <dd>{analysis.materials.join(' · ') || '정보 없음'}</dd>
+            </div>
+            <div>
+              <dt>특징</dt>
+              <dd>{formatAnalysisFeatures(analysis) || '입력된 특징 없음'}</dd>
+            </div>
+          </dl>
+        </details>
       </section>
       <p className="search-disclaimer">
         적합도는 물건이 얼마나 비슷한지 보여주는 참고 점수예요. 소유권은 보관기관에서 최종 확인해요.
@@ -484,8 +580,8 @@ function SearchStartedStep({ card }: { card: CreatedSearchCard }) {
       <span aria-hidden="true">
         <Check size={44} strokeWidth={2.8} />
       </span>
-      <h1 tabIndex={-1}>수색을 시작했어요.</h1>
-      <p>앞으로 30일 동안 새로 등록되는 습득물과 비교할게요.</p>
+      <h1 tabIndex={-1}>수색카드를 등록했어요.</h1>
+      <p>내 수색에서 카드와 추천 후보를 확인할 수 있어요.</p>
       {card.initialCandidateCount > 0 ? (
         <Link
           viewTransition
@@ -497,7 +593,15 @@ function SearchStartedStep({ card }: { card: CreatedSearchCard }) {
           <ChevronRight size={18} aria-hidden="true" />
         </Link>
       ) : (
-        <small>현재 확인할 후보 0개</small>
+        <Link
+          viewTransition
+          replace
+          className="search-complete-candidates"
+          to={`/search-cards/${card.searchCardId}`}
+        >
+          등록한 수색카드 보기
+          <ChevronRight size={18} aria-hidden="true" />
+        </Link>
       )}
       <Link viewTransition replace className="search-primary-button" to="/home">
         홈으로 돌아가기

@@ -183,7 +183,7 @@ function SearchCardEditForm({ searchCard }: { searchCard: SearchCardDetail }) {
     <form className="search-card-edit-form" onSubmit={submit}>
       <div className="search-card-edit-intro">
         <h1>{searchCard.itemName}</h1>
-        <p>저장하면 기존 사진과 수정한 정보로 다시 분석해요.</p>
+        <p>저장하면 수정한 내용으로 다시 분석해요. 기존 사진은 그대로 유지돼요.</p>
       </div>
       <SearchSection title="기본 정보">
         <BasicFields {...fields} />
