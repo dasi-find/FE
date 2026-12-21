@@ -18,7 +18,7 @@ export function AuthShell({ title, description, children }: AuthShellProps) {
             <ChevronLeft size={27} aria-hidden="true" />
           </BackLink>
           <Link viewTransition className="auth-brand" to="/" aria-label="다시찾음 홈">
-            <img src="/logo.svg" alt="다시찾음" width={112} />
+            <span className="app-name">다시찾음</span>
           </Link>
         </header>
 

@@ -27,6 +27,13 @@
   overflow-wrap: anywhere;
 }
 
+.app-name {
+  color: var(--ink);
+  font-size: 21px;
+  font-weight: 750;
+  line-height: 26px;
+}
+
 *,
 *::before,
 *::after {

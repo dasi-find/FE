@@ -12,7 +12,7 @@ export function LandingPage() {
     <main className="landing-shell">
       <section className="landing-screen">
         <header className="landing-brand">
-          <img src="/logo.svg" width="119" height="26" alt="다시찾음" />
+          <span className="app-name">다시찾음</span>
           <Link viewTransition to={signedIn ? '/home' : '/login'}>
             {signedIn ? '홈으로' : '로그인'}
           </Link>
