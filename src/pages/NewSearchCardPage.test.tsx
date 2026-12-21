@@ -324,6 +324,36 @@ describe('NewSearchCardPage', () => {
     )
   })
 
+  it('재분석 실패 후 다시 시도하면 기존 사진을 보존하고 추가한 사진만 다시 올린다', async () => {
+    const user = userEvent.setup()
+    mockedAnalysis
+      .mockResolvedValueOnce(textAnalysis)
+      .mockRejectedValueOnce(new Error('분석 서버에 연결하지 못했어요.'))
+      .mockResolvedValueOnce({ ...textAnalysis, analysisId: 812 })
+    mockedUpload
+      .mockResolvedValueOnce({ imageId: 501, imageUrl: '/a', imageType: 'ACTUAL' })
+      .mockResolvedValueOnce({ imageId: 502, imageUrl: '/b', imageType: 'ACTUAL' })
+      .mockResolvedValueOnce({ imageId: 503, imageUrl: '/c', imageType: 'ACTUAL' })
+    mockedDeleteImage.mockResolvedValue(null)
+    const front = new File(['a'], 'front.png', { type: 'image/png' })
+    const back = new File(['b'], 'back.png', { type: 'image/png' })
+    await reviewCard(user, [front])
+    await user.click(screen.getByRole('button', { name: '사진·분실 정보 수정' }))
+    await user.upload(screen.getByLabelText(/사진 추가/), back)
+    await user.click(screen.getByRole('button', { name: '다음' }))
+    await user.click(screen.getByRole('button', { name: '입력 내용 확인하기' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('분석 서버에 연결하지 못했어요.')
+    expect(mockedDeleteImage).toHaveBeenCalledWith(502)
+    await user.click(screen.getByRole('button', { name: '입력 내용 확인하기' }))
+    await user.click(await screen.findByRole('button', { name: '이 내용으로 수색 시작' }))
+    await screen.findByRole('link', { name: '등록한 수색카드 보기' })
+    expect(mockedDeleteImage).toHaveBeenCalledOnce()
+    expect(mockedUpload.mock.calls.map(([file]) => file)).toEqual([front, back, back])
+    expect(mockedCreate).toHaveBeenCalledWith(
+      expect.objectContaining({ imageIds: [501, 503], analysisId: 812 }),
+    )
+  })
+
   it('이미지 업로드 후 분석이 실패하면 업로드된 이미지를 정리한다', async () => {
     const user = userEvent.setup()
     mockedUpload.mockResolvedValue({
