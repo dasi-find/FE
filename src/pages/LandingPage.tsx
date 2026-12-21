@@ -12,7 +12,7 @@ export function LandingPage() {
     <main className="landing-shell">
       <section className="landing-screen">
         <header className="landing-brand">
-          <span className="app-name">다시찾음</span>
+          <span className="app-name">Refind</span>
           {signedIn && (
             <Link viewTransition to="/home">
               홈으로
@@ -31,8 +31,8 @@ export function LandingPage() {
             비슷한 후보가 생기면 알려드려요.
           </p>
         </div>
-        <div className="landing-photo">
-          <img src="/lost-items.webp" alt="" width="506" height="506" fetchPriority="high" />
+        <div className="landing-mark">
+          <img src="/refind-mark.svg" alt="" width="100" height="100" fetchPriority="high" />
         </div>
         <footer className="landing-actions">
           <Link

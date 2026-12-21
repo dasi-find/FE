@@ -20,6 +20,8 @@ describe('LandingPage', () => {
       { path: '/login', element: <h1>로그인</h1> },
     ])
     render(<RouterProvider router={router} />)
+    expect(screen.getByText('Refind')).toBeInTheDocument()
+    expect(screen.getByAltText('')).toHaveAttribute('src', '/refind-mark.svg')
     expect(
       screen.getByRole('heading', { name: /잃어버린 물건.*한 번만 등록하세요/ }),
     ).toBeInTheDocument()

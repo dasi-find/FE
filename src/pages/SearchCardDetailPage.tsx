@@ -17,7 +17,7 @@ import { SearchPhoto, SearchStatus } from '../features/searchCard/components/Sea
 import { categoryOptions } from '../features/searchCard/model/searchCardDraft'
 
 const foundReasons: { value: FoundReason; label: string }[] = [
-  { value: 'FOUND_BY_RECOMMENDATION', label: '다시찾음 후보를 통해 찾음' },
+  { value: 'FOUND_BY_RECOMMENDATION', label: 'Refind 후보를 통해 찾음' },
   { value: 'FOUND_OTHER_WAY', label: '다른 방법으로 찾음' },
 ]
 

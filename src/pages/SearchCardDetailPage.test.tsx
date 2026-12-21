@@ -149,7 +149,7 @@ describe('SearchCardDetailPage', () => {
     await user.click(await screen.findByRole('button', { name: '물건을 찾았어요' }))
     expect(screen.getByRole('dialog', { name: '물건을 찾았나요?' })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: '찾음 완료하기' })).toBeDisabled()
-    await user.click(screen.getByRole('radio', { name: '다시찾음 후보를 통해 찾음' }))
+    await user.click(screen.getByRole('radio', { name: 'Refind 후보를 통해 찾음' }))
     await user.click(screen.getByRole('button', { name: '찾음 완료하기' }))
 
     expect(await screen.findByText('찾음')).toBeInTheDocument()

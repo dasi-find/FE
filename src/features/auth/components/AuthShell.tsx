@@ -17,8 +17,8 @@ export function AuthShell({ title, description, children }: AuthShellProps) {
           <BackLink className="auth-back" to="/" aria-label="랜딩으로 돌아가기">
             <ChevronLeft size={27} aria-hidden="true" />
           </BackLink>
-          <Link viewTransition className="auth-brand" to="/" aria-label="다시찾음 홈">
-            <span className="app-name">다시찾음</span>
+          <Link viewTransition className="auth-brand" to="/" aria-label="Refind 홈">
+            <span className="app-name">Refind</span>
           </Link>
         </header>
 
