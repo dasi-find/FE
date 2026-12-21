@@ -13,9 +13,11 @@ export function LandingPage() {
       <section className="landing-screen">
         <header className="landing-brand">
           <span className="app-name">다시찾음</span>
-          <Link viewTransition to={signedIn ? '/home' : '/login'}>
-            {signedIn ? '홈으로' : '로그인'}
-          </Link>
+          {signedIn && (
+            <Link viewTransition to="/home">
+              홈으로
+            </Link>
+          )}
         </header>
         <div className="landing-hero">
           <h1>
@@ -36,10 +38,9 @@ export function LandingPage() {
           <Link
             viewTransition
             className="primary-button"
-            to={session === 'anonymous' ? '/login' : '/search-cards/new'}
-            state={session === 'anonymous' ? { from: '/search-cards/new' } : undefined}
+            to={signedIn ? '/search-cards/new' : '/login'}
           >
-            잃어버린 물건 등록 <ArrowRight size={20} aria-hidden="true" />
+            {signedIn ? '잃어버린 물건 등록' : '로그인'} <ArrowRight size={20} aria-hidden="true" />
           </Link>
           {signedIn ? (
             <Link viewTransition to="/search-cards">
