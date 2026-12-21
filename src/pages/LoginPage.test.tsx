@@ -1,6 +1,6 @@
 import { render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { MemoryRouter, Route, Routes } from 'react-router-dom'
+import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { clearAccessToken, getAccessToken } from '../api/accessTokenStore'
@@ -28,26 +28,49 @@ describe('LoginPage', () => {
     expect(mockedLogin).not.toHaveBeenCalled()
   })
 
-  it('로그인 성공 시 토큰을 저장하고 원래 경로로 이동한다', async () => {
+  it('로그인을 제출하지 않고 비밀번호를 확인한 뒤 다시 숨긴다', async () => {
     const user = userEvent.setup()
-    mockedLogin.mockResolvedValue({
-      user: { id: 7, email: 'hello@example.com', name: '민준' },
-      accessToken: 'access-token',
-      accessTokenExpiresInSeconds: 1800,
-    })
-    renderLogin('/login', { from: '/home?from=mail' })
+    renderLogin()
 
-    await user.type(screen.getByLabelText('이메일'), 'hello@example.com')
-    await user.type(screen.getByLabelText('비밀번호'), 'password123')
-    await user.click(screen.getByRole('button', { name: '로그인' }))
-
-    expect(await screen.findByText('보호된 홈')).toBeInTheDocument()
-    expect(mockedLogin).toHaveBeenCalledWith({
-      email: 'hello@example.com',
-      password: 'password123',
-    })
-    expect(getAccessToken()).toBe('access-token')
+    const password = screen.getByLabelText('비밀번호')
+    await user.type(password, 'password123')
+    expect(password).toHaveAttribute('type', 'password')
+    await user.click(screen.getByRole('button', { name: '비밀번호 보기' }))
+    expect(password).toHaveAttribute('type', 'text')
+    await user.click(screen.getByRole('button', { name: '비밀번호 숨기기' }))
+    expect(password).toHaveAttribute('type', 'password')
+    expect(password).toHaveValue('password123')
+    expect(mockedLogin).not.toHaveBeenCalled()
   })
+
+  it.each([
+    ['/home?from=mail#updates', '/home?from=mail#updates'],
+    ['/search-cards/new', '/search-cards/new'],
+    ['//example.com', '/home'],
+    ['/\\example.com', '/home'],
+  ])(
+    '로그인에 성공하면 토큰을 저장하고 복귀 경로 %s를 검증해 %s로 이동한다',
+    async (from, expected) => {
+      const user = userEvent.setup()
+      mockedLogin.mockResolvedValue({
+        user: { id: 7, email: 'hello@example.com', name: '민준' },
+        accessToken: 'access-token',
+        accessTokenExpiresInSeconds: 1800,
+      })
+      renderLogin('/login', { from })
+
+      await user.type(screen.getByLabelText('이메일'), 'hello@example.com')
+      await user.type(screen.getByLabelText('비밀번호'), 'password123')
+      await user.click(screen.getByRole('button', { name: '로그인' }))
+
+      expect(await screen.findByText(expected)).toBeInTheDocument()
+      expect(mockedLogin).toHaveBeenCalledWith({
+        email: 'hello@example.com',
+        password: 'password123',
+      })
+      expect(getAccessToken()).toBe('access-token')
+    },
+  )
 })
 
 function renderLogin(initialEntry = '/login', state?: { from: string }) {
@@ -55,8 +78,13 @@ function renderLogin(initialEntry = '/login', state?: { from: string }) {
     <MemoryRouter initialEntries={[{ pathname: initialEntry, state }]}>
       <Routes>
         <Route path="/login" element={<LoginPage />} />
-        <Route path="/home" element={<p>보호된 홈</p>} />
+        <Route path="*" element={<LoginDestination />} />
       </Routes>
     </MemoryRouter>,
   )
+}
+
+function LoginDestination() {
+  const { pathname, search, hash } = useLocation()
+  return <p>{pathname + search + hash}</p>
 }

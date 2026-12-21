@@ -9,57 +9,47 @@ import {
 } from './candidateApi'
 
 vi.mock('../../../api/httpClient', () => ({
-  httpClient: { get: vi.fn(), patch: vi.fn(), post: vi.fn() },
+  httpClient: { get: vi.fn(), put: vi.fn(), post: vi.fn() },
 }))
 
 const mockedGet = vi.mocked(httpClient.get)
-const mockedPatch = vi.mocked(httpClient.patch)
+const mockedPut = vi.mocked(httpClient.put)
 const mockedPost = vi.mocked(httpClient.post)
 
 describe('candidateApi', () => {
   beforeEach(() => {
     mockedGet.mockReset()
-    mockedPatch.mockReset()
+    mockedPut.mockReset()
     mockedPost.mockReset()
   })
 
-  it('모든 후보 페이지를 조회한 뒤 적합도 오름차순으로 정렬한다', async () => {
+  it('최소 점수 제한 없이 요청한 후보 5개씩만 서버 추천순으로 반환한다', async () => {
+    const firstPage = {
+      content: [
+        candidate(301, 82),
+        candidate(302, 61),
+        candidate(303, 60),
+        candidate(304, 59),
+        candidate(305, 51),
+      ],
+      page: 0,
+      size: 5,
+      totalElements: 6,
+      hasNext: true,
+    }
+    const nextPage = { ...firstPage, page: 1, hasNext: false, content: [candidate(306, 47)] }
     mockedGet
-      .mockResolvedValueOnce({
-        data: {
-          isSuccess: true,
-          code: 'COMMON2001',
-          message: '성공',
-          result: {
-            content: [candidate(301, 82)],
-            page: 0,
-            size: 100,
-            totalElements: 2,
-            hasNext: true,
-          },
-        },
-      })
-      .mockResolvedValueOnce({
-        data: {
-          isSuccess: true,
-          code: 'COMMON2001',
-          message: '성공',
-          result: {
-            content: [candidate(302, 61)],
-            page: 1,
-            size: 100,
-            totalElements: 2,
-            hasNext: false,
-          },
-        },
-      })
+      .mockResolvedValueOnce({ data: { result: firstPage } })
+      .mockResolvedValueOnce({ data: { result: nextPage } })
 
-    await expect(getCandidates(12)).resolves.toEqual([candidate(302, 61), candidate(301, 82)])
-    expect(mockedGet).toHaveBeenNthCalledWith(1, '/v1/search-cards/12/candidates', {
-      params: { minScore: 50, includeExcluded: false, page: 0, size: 100 },
+    await expect(getCandidates(12)).resolves.toEqual(firstPage)
+    expect(mockedGet).toHaveBeenCalledTimes(1)
+    expect(mockedGet).toHaveBeenCalledWith('/v1/search-cards/12/candidates', {
+      params: { includeExcluded: false, page: 0, size: 5 },
     })
-    expect(mockedGet).toHaveBeenNthCalledWith(2, '/v1/search-cards/12/candidates', {
-      params: { minScore: 50, includeExcluded: false, page: 1, size: 100 },
+    await expect(getCandidates(12, 1)).resolves.toEqual(nextPage)
+    expect(mockedGet).toHaveBeenLastCalledWith('/v1/search-cards/12/candidates', {
+      params: { includeExcluded: false, page: 1, size: 5 },
     })
   })
 
@@ -84,15 +74,14 @@ describe('candidateApi', () => {
       candidateId: 301,
       feedback: 'NOT_MINE' as const,
       isExcluded: true,
-      updatedAt: '2026-09-01T10:00:00',
     }
-    mockedPatch.mockResolvedValue({
+    mockedPut.mockResolvedValue({
       data: { isSuccess: true, code: 'COMMON2001', message: '성공', result },
     })
 
     await expect(submitCandidateFeedback(301, 'NOT_MINE')).resolves.toEqual(result)
 
-    expect(mockedPatch).toHaveBeenCalledWith('/v1/candidates/301/feedback', {
+    expect(mockedPut).toHaveBeenCalledWith('/v1/candidates/301/feedback', {
       feedback: 'NOT_MINE',
     })
   })
@@ -101,7 +90,7 @@ describe('candidateApi', () => {
 function candidate(candidateId: number, totalScore: number) {
   return {
     candidateId,
-    rank: candidateId,
+    rank: candidateId - 300,
     itemName: '반지갑',
     color: 'BLACK',
     foundDate: '2026-08-18',

@@ -10,6 +10,10 @@ import { getCurrentUser, saveAuthSession } from '../features/auth/model/authSess
 import { getMyProfile, updateMyProfile, type UserProfile } from '../features/user/api/userApi'
 import { ProfilePage } from './ProfilePage'
 
+vi.mock('../features/home/api/homeApi', () => ({
+  getHomeSummary: vi.fn().mockResolvedValue({ unreadNotificationCount: 2 }),
+}))
+
 vi.mock('../features/user/api/userApi', () => ({
   getMyProfile: vi.fn(),
   updateMyProfile: vi.fn(),
@@ -51,6 +55,7 @@ describe('ProfilePage', () => {
     renderProfile()
 
     const nameInput = await screen.findByDisplayValue('민준')
+    expect(screen.getByRole('link', { name: '내 정보' })).toHaveAttribute('aria-current', 'page')
     expect(screen.getByDisplayValue('hello@example.com')).toHaveAttribute('readonly')
     await user.clear(nameInput)
     await user.type(nameInput, '다시찾음')
@@ -62,6 +67,7 @@ describe('ProfilePage', () => {
       emailNotificationEnabled: false,
     })
     expect(await screen.findByRole('status')).toHaveTextContent('내 정보를 저장했어요.')
+    expect(screen.getByText('다시찾음')).toBeInTheDocument()
     expect(getCurrentUser()?.name).toBe('다시찾음')
   })
 

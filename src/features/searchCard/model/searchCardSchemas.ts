@@ -69,8 +69,8 @@ export const photoFeatureSchema = z.object({
 })
 
 export const editableDetailsSchema = z.object({
-  material: z.string().trim().max(50, '재질은 50자 이하로 입력해 주세요.'),
-  featureDescription: z.string().trim().max(2000, '특징은 2,000자 이하로 입력해 주세요.'),
+  material: z.string().trim().max(100, '재질은 100자 이하로 입력해 주세요.'),
+  featureDescription: photoFeatureSchema.shape.featureDescription,
 })
 
 export const lostInfoSchema = z

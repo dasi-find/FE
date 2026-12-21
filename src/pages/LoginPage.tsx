@@ -4,17 +4,14 @@ import { useForm } from 'react-hook-form'
 import { Link, useLocation, useNavigate } from 'react-router-dom'
 
 import { login } from '../features/auth/api/authApi'
-import { AuthShell } from '../features/auth/components/AuthShell'
+import { AuthField, AuthShell } from '../features/auth/components/AuthShell'
+import { getAuthRedirectPath } from '../features/auth/model/authRedirect'
 import { loginSchema, type LoginFormValues } from '../features/auth/model/authSchemas'
 import { saveAuthSession } from '../features/auth/model/authSessionStore'
 
-type LoginLocationState = {
-  from?: unknown
-}
-
 export function LoginPage() {
   const navigate = useNavigate()
-  const location = useLocation()
+  const from = getAuthRedirectPath(useLocation().state)
   const [serverError, setServerError] = useState<string | null>(null)
   const {
     register,
@@ -31,48 +28,33 @@ export function LoginPage() {
     try {
       const result = await login({ email: values.email.trim(), password: values.password })
       saveAuthSession(result)
-      navigate(getRedirectPath(location.state), { replace: true })
+      navigate(from, { replace: true, viewTransition: true })
     } catch (error) {
       setServerError(getErrorMessage(error))
     }
   })
 
   return (
-    <AuthShell
-      eyebrow="WELCOME BACK"
-      title={
-        <>
-          다시, 이어서
-          <br />
-          찾아볼까요?
-        </>
-      }
-      description="로그인하면 등록한 수색카드와 새로운 후보를 확인할 수 있어요."
-    >
+    <AuthShell title="로그인" description="내 수색카드와 새 후보를 확인하세요.">
       <form className="auth-form" onSubmit={onSubmit} noValidate>
-        <label className="auth-field">
-          <span>이메일</span>
-          <input
-            type="email"
-            autoComplete="email"
-            placeholder="hello@example.com"
-            aria-invalid={Boolean(errors.email)}
-            {...register('email')}
-          />
-          {errors.email && <small className="auth-field-error">{errors.email.message}</small>}
-        </label>
-
-        <label className="auth-field">
-          <span>비밀번호</span>
-          <input
-            type="password"
-            autoComplete="current-password"
-            placeholder="비밀번호를 입력해 주세요"
-            aria-invalid={Boolean(errors.password)}
-            {...register('password')}
-          />
-          {errors.password && <small className="auth-field-error">{errors.password.message}</small>}
-        </label>
+        <AuthField
+          id="login-email"
+          label="이메일"
+          type="email"
+          autoComplete="email"
+          placeholder="hello@example.com"
+          error={errors.email?.message}
+          {...register('email')}
+        />
+        <AuthField
+          id="login-password"
+          label="비밀번호"
+          type="password"
+          autoComplete="current-password"
+          placeholder="비밀번호를 입력해 주세요"
+          error={errors.password?.message}
+          {...register('password')}
+        />
 
         {serverError && (
           <p className="auth-alert" role="alert">
@@ -83,17 +65,15 @@ export function LoginPage() {
         <button className="auth-submit" type="submit" disabled={isSubmitting}>
           {isSubmitting ? '로그인 중...' : '로그인'}
         </button>
-        <Link className="auth-secondary" to="/signup">
-          이메일로 회원가입
-        </Link>
+        <p className="auth-switch">
+          처음이신가요?{' '}
+          <Link viewTransition to="/signup" state={{ from }}>
+            이메일로 회원가입
+          </Link>
+        </p>
       </form>
     </AuthShell>
   )
-}
-
-function getRedirectPath(state: unknown) {
-  const from = (state as LoginLocationState | null)?.from
-  return typeof from === 'string' && from.startsWith('/') && !from.startsWith('//') ? from : '/home'
 }
 
 function getErrorMessage(error: unknown) {

@@ -192,6 +192,7 @@ describe('searchCardApi', () => {
 
   it('수색카드 수정 내용을 전달한다', async () => {
     const request = {
+      analysisId: 802,
       category: 'WALLET',
       itemName: '남색 카드지갑',
       color: ['남색'],
@@ -203,22 +204,12 @@ describe('searchCardApi', () => {
       lostEndTime: null,
       lostLocation: analysisPayload.lostLocation,
     }
-    const detail = {
-      id: 12,
-      ...request,
-      colors: request.color,
-      status: 'ACTIVE' as const,
-      imageUrls: [],
-      analysis: null,
-      searchExpiresAt: '2026-09-16T23:59:59',
-      unreadCandidateCount: 0,
-      bestCandidateScore: null,
-    }
+    const result = { searchCardId: 12, status: 'ACTIVE' as const, rematchScheduled: false }
     mockedPatch.mockResolvedValue({
-      data: { isSuccess: true, code: 'COMMON2001', message: '성공', result: detail },
+      data: { isSuccess: true, code: 'COMMON2001', message: '성공', result },
     })
 
-    await expect(updateSearchCard(12, request)).resolves.toEqual(detail)
+    await expect(updateSearchCard(12, request)).resolves.toEqual(result)
 
     expect(mockedPatch).toHaveBeenCalledWith('/v1/search-cards/12', request)
   })
@@ -229,29 +220,38 @@ describe('searchCardApi', () => {
       status: 'CLOSED' as const,
       closedAt: '2026-08-31T16:20:00',
     }
-    mockedPatch.mockResolvedValue({
+    mockedPost.mockResolvedValue({
       data: { isSuccess: true, code: 'COMMON2001', message: '성공', result: closed },
     })
 
     await expect(closeSearchCard(12)).resolves.toEqual(closed)
 
-    expect(mockedPatch).toHaveBeenCalledWith('/v1/search-cards/12/close')
-  })
-
-  it('수색카드 찾음 완료를 요청한다', async () => {
-    const found = {
-      searchCardId: 12,
-      status: 'FOUND' as const,
-      foundAt: '2026-09-02T10:20:00',
-    }
-    mockedPatch.mockResolvedValue({
-      data: { isSuccess: true, code: 'COMMON2001', message: '성공', result: found },
+    expect(mockedPost).toHaveBeenCalledWith('/v1/search-cards/12/close', {
+      status: 'CLOSED',
+      reason: 'SEARCH_STOPPED',
     })
-
-    await expect(markSearchCardFound(12)).resolves.toEqual(found)
-
-    expect(mockedPatch).toHaveBeenCalledWith('/v1/search-cards/12/found')
   })
+
+  it.each(['FOUND_BY_RECOMMENDATION', 'FOUND_OTHER_WAY'] as const)(
+    '찾음 사유 %s와 함께 수색 종료를 요청한다',
+    async (reason) => {
+      const found = {
+        searchCardId: 12,
+        status: 'FOUND' as const,
+        closedAt: '2026-09-02T10:20:00',
+      }
+      mockedPost.mockResolvedValue({
+        data: { isSuccess: true, code: 'COMMON2001', message: '성공', result: found },
+      })
+
+      await expect(markSearchCardFound(12, reason)).resolves.toEqual(found)
+
+      expect(mockedPost).toHaveBeenCalledWith('/v1/search-cards/12/close', {
+        status: 'FOUND',
+        reason,
+      })
+    },
+  )
 
   it('수색카드 삭제를 요청한다', async () => {
     mockedDelete.mockResolvedValue({

@@ -1,10 +1,21 @@
 import { useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query'
-import { useState, type MouseEvent } from 'react'
+import {
+  Bell,
+  CircleAlert,
+  CircleCheck,
+  CircleStop,
+  Clock,
+  Search,
+  type LucideIcon,
+} from 'lucide-react'
+import type { MouseEvent } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 
+import { useListState } from '../app/router/useListState'
 import { HomeBottomNavigation } from '../features/home/components/HomeBottomNavigation'
 import {
   getNotifications,
+  getUnreadNotificationCount,
   markAllNotificationsRead,
   markNotificationRead,
   type NotificationListFilter,
@@ -17,74 +28,93 @@ const filterOptions: Array<{ value: NotificationListFilter; label: string }> = [
   { value: 'UNREAD', label: '안 읽음' },
 ]
 
+const notificationTypes: Record<NotificationType, { label: string; icon: LucideIcon }> = {
+  NEW_CANDIDATE: { label: '새 후보', icon: Search },
+  SEARCH_EXPIRING: { label: '수색 만료 예정', icon: Clock },
+  SYSTEM: { label: '서비스 안내', icon: Bell },
+  SEARCH_FOUND: { label: '찾음', icon: CircleCheck },
+  SEARCH_EXPIRED: { label: '수색 만료', icon: Clock },
+  SEARCH_CLOSED: { label: '수색 종료', icon: CircleStop },
+}
+
 export function NotificationListPage() {
   const queryClient = useQueryClient()
-  const [filter, setFilter] = useState<NotificationListFilter>('ALL')
-  const [page, setPage] = useState(0)
+  const { filter, page, setFilter, setPage } = useListState<NotificationListFilter>('ALL')
   const notificationQuery = useQuery({
     queryKey: ['notifications', filter, page],
     queryFn: () => getNotifications({ filter, page }),
   })
   const unreadCountQuery = useQuery({
     queryKey: ['notifications', 'unread-count'],
-    queryFn: () => getNotifications({ filter: 'UNREAD', page: 0, size: 1 }),
+    queryFn: getUnreadNotificationCount,
   })
-  const unreadCount = unreadCountQuery.data?.totalElements ?? 0
+  const unreadCount = unreadCountQuery.data?.unreadCount
+  const hasUnread =
+    unreadCount == null
+      ? notificationQuery.data?.content.some((item) => !item.isRead)
+      : unreadCount > 0
+  const unreadCountLabel = `안 읽은 알림 ${unreadCount ?? 0}개`
   const readAllMutation = useMutation({
     mutationFn: markAllNotificationsRead,
-    onSuccess: () => refreshNotificationQueries(queryClient),
+    onSuccess: () => {
+      if (filter === 'UNREAD') setPage(0)
+      return refreshNotificationQueries(queryClient)
+    },
   })
 
   return (
     <main className="notification-shell">
       <section className="notification-screen">
-        <header className="candidate-header notification-header">
-          <Link to="/home" aria-label="홈으로 돌아가기">
-            ‹
-          </Link>
-          <strong>알림</strong>
-          <span className="notification-header-count" aria-label={`안 읽은 알림 ${unreadCount}개`}>
-            {unreadCount > 99 ? '99+' : unreadCount}
-          </span>
-        </header>
-
-        <div className="notification-content">
-          <div className="notification-intro">
-            <p>NOTIFICATIONS</p>
-            <h1>
-              새로운 소식을
-              <br />
-              확인해 보세요.
-            </h1>
-          </div>
-
+        <header className="notification-header">
           <div className="notification-toolbar">
-            <div className="notification-filters" aria-label="알림 필터">
-              {filterOptions.map((option) => (
-                <button
-                  className={filter === option.value ? 'is-selected' : ''}
-                  type="button"
-                  key={option.value}
-                  aria-pressed={filter === option.value}
-                  onClick={() => {
-                    setFilter(option.value)
-                    setPage(0)
-                  }}
-                >
-                  {option.label}
-                </button>
-              ))}
-            </div>
+            <h1>알림</h1>
             <button
               className="notification-read-all"
               type="button"
-              disabled={unreadCount === 0 || readAllMutation.isPending}
+              disabled={!hasUnread || readAllMutation.isPending}
               onClick={() => readAllMutation.mutate()}
             >
-              {readAllMutation.isPending ? '처리 중...' : '모두 읽음'}
+              {readAllMutation.isPending ? '처리 중…' : '모두 읽음'}
             </button>
           </div>
+          <div
+            className="notification-filters"
+            role="group"
+            aria-label="알림 필터"
+            data-filter={filter}
+          >
+            {filterOptions.map((option) => (
+              <button
+                type="button"
+                key={option.value}
+                aria-label={option.label}
+                aria-describedby={
+                  option.value === 'UNREAD' && unreadCount != null ? 'unread-count' : undefined
+                }
+                aria-pressed={filter === option.value}
+                onClick={() => {
+                  setFilter(option.value)
+                  setPage(0)
+                  if (readAllMutation.isSuccess) readAllMutation.reset()
+                }}
+              >
+                {option.label}
+                {option.value === 'UNREAD' && unreadCount != null && (
+                  <span className="notification-header-count" aria-label={unreadCountLabel}>
+                    {unreadCount > 99 ? '99+' : unreadCount}
+                  </span>
+                )}
+              </button>
+            ))}
+          </div>
+          {unreadCount != null && (
+            <span id="unread-count" hidden>
+              {unreadCountLabel}
+            </span>
+          )}
+        </header>
 
+        <div className="notification-content" data-tab-scroll key={`${filter}-${page}`}>
           {readAllMutation.isError && (
             <p className="notification-action-message is-error" role="alert">
               전체 읽음 처리에 실패했어요. 다시 시도해 주세요.
@@ -92,7 +122,7 @@ export function NotificationListPage() {
           )}
           {readAllMutation.isSuccess && (
             <p className="notification-action-message" role="status">
-              알림 {readAllMutation.data.readCount}개를 읽음 처리했어요.
+              알림 {readAllMutation.data.updatedCount}개를 읽음 처리했어요.
             </p>
           )}
 
@@ -101,7 +131,7 @@ export function NotificationListPage() {
             <NotificationState
               title="알림을 불러오지 못했어요."
               description="잠시 후 다시 시도해 주세요."
-              actionLabel={notificationQuery.isFetching ? '불러오는 중...' : '다시 시도'}
+              actionLabel={notificationQuery.isFetching ? '불러오는 중…' : '다시 시도'}
               disabled={notificationQuery.isFetching}
               onAction={() => notificationQuery.refetch()}
             />
@@ -113,14 +143,14 @@ export function NotificationListPage() {
             />
           )}
           {notificationQuery.data && notificationQuery.data.content.length > 0 && (
-            <div className="notification-list" aria-label="알림 목록">
+            <ul className="notification-list" aria-label="알림 목록">
               {notificationQuery.data.content.map((notification) => (
-                <NotificationItem key={notification.notificationId} notification={notification} />
+                <NotificationItem key={notification.id} notification={notification} />
               ))}
-            </div>
+            </ul>
           )}
 
-          {notificationQuery.data && notificationQuery.data.totalElements > 0 && (
+          {notificationQuery.data && (page > 0 || notificationQuery.data.hasNext) && (
             <nav
               className="search-card-pagination notification-pagination"
               aria-label="알림 페이지"
@@ -154,25 +184,32 @@ function NotificationItem({ notification }: { notification: NotificationSummary 
   const navigate = useNavigate()
   const queryClient = useQueryClient()
   const target = getNotificationTarget(notification)
+  const { icon: Icon, label } = notificationTypes[notification.type] ?? {
+    icon: Bell,
+    label: '알림',
+  }
+  const state = { from: '/notifications' }
   const readMutation = useMutation({
-    mutationFn: () => markNotificationRead(notification.notificationId),
+    mutationFn: () => markNotificationRead(notification.id),
     onSuccess: () => {
       void refreshNotificationQueries(queryClient)
-      if (target) navigate(target)
+      if (target) navigate(target, { state, viewTransition: true })
     },
   })
   const content = (
     <>
       <span className="notification-item-icon" aria-hidden="true">
-        {getNotificationSymbol(notification.type)}
+        <Icon size={21} />
       </span>
       <div>
-        <span>{getNotificationTypeLabel(notification.type)}</span>
+        <div className="notification-meta">
+          <span>{label}</span>
+          {!notification.isRead && <b aria-label="안 읽은 알림" />}
+          <time dateTime={notification.createdAt}>{formatCreatedAt(notification.createdAt)}</time>
+        </div>
         <h2>{notification.title}</h2>
         <p>{notification.message}</p>
-        <time dateTime={notification.createdAt}>{formatCreatedAt(notification.createdAt)}</time>
       </div>
-      {!notification.isRead && <b aria-label="안 읽은 알림" />}
     </>
   )
 
@@ -187,11 +224,13 @@ function NotificationItem({ notification }: { notification: NotificationSummary 
   }
 
   return (
-    <div className="notification-item-wrapper">
+    <li className="notification-item-wrapper">
       {target ? (
         <Link
           className={`notification-item ${notification.isRead ? '' : 'is-unread'}`}
           to={target}
+          state={state}
+          viewTransition
           aria-busy={readMutation.isPending}
           onClick={openUnreadNotification}
         >
@@ -214,7 +253,7 @@ function NotificationItem({ notification }: { notification: NotificationSummary 
           읽음 처리에 실패했어요. 알림을 다시 눌러 주세요.
         </p>
       )}
-    </div>
+    </li>
   )
 }
 
@@ -241,10 +280,11 @@ function NotificationState({
   disabled?: boolean
   onAction?: () => void
 }) {
+  const Icon = onAction ? CircleAlert : Bell
   return (
-    <div className="notification-state" role={onAction ? 'alert' : undefined}>
-      <span aria-hidden="true">!</span>
-      <strong>{title}</strong>
+    <div className="notification-state" role={onAction ? 'alert' : 'status'}>
+      <Icon size={40} strokeWidth={1.7} aria-hidden="true" />
+      <h2>{title}</h2>
       <p>{description}</p>
       {actionLabel && onAction && (
         <button type="button" disabled={disabled} onClick={onAction}>
@@ -256,26 +296,18 @@ function NotificationState({
 }
 
 function getNotificationTarget(notification: NotificationSummary) {
-  if (notification.candidateId) return `/candidates/${notification.candidateId}`
-  if (notification.searchCardId) return `/search-cards/${notification.searchCardId}`
-  return null
-}
-
-function getNotificationSymbol(type: NotificationType) {
-  if (type === 'NEW_CANDIDATE') return '!'
-  if (type === 'SEARCH_FOUND') return '✓'
-  if (type === 'SEARCH_EXPIRED') return '⌛'
-  return '·'
-}
-
-function getNotificationTypeLabel(type: NotificationType) {
-  const labels: Record<NotificationType, string> = {
-    NEW_CANDIDATE: '새 후보',
-    SEARCH_EXPIRED: '수색 만료',
-    SEARCH_FOUND: '찾음',
-    SEARCH_CLOSED: '수색 종료',
+  const { type, referenceType, referenceId } = notification
+  if (!referenceId || !Number.isSafeInteger(referenceId) || referenceId < 1) return null
+  if (type === 'NEW_CANDIDATE' && referenceType === 'CANDIDATE') {
+    return `/candidates/${referenceId}`
   }
-  return labels[type]
+  if (
+    referenceType === 'SEARCH_CARD' &&
+    ['SEARCH_EXPIRING', 'SEARCH_EXPIRED', 'SEARCH_FOUND', 'SEARCH_CLOSED'].includes(type)
+  ) {
+    return `/search-cards/${referenceId}`
+  }
+  return null
 }
 
 function formatCreatedAt(value: string) {

@@ -1,3 +1,4 @@
+import { MapPin, Search } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 
 import { loadKakaoMaps, type KakaoMapInstance, type KakaoPlace } from '../map/kakaoMaps'
@@ -25,6 +26,8 @@ export function KakaoPlacePicker({
   const [results, setResults] = useState<KakaoPlace[]>([])
   const [isSearching, setIsSearching] = useState(false)
   const [message, setMessage] = useState('')
+  const [lastQuery, setLastQuery] = useState(query)
+  const hasLocation = latitude !== null && longitude !== null
 
   useEffect(() => {
     if (!appKey || latitude === null || longitude === null || !mapElement.current) return
@@ -60,8 +63,10 @@ export function KakaoPlacePicker({
   }, [appKey, latitude, longitude])
 
   const search = async () => {
+    setLastQuery(query)
+    setResults([])
     if (!appKey) {
-      setMessage('카카오맵 앱 키를 설정하면 장소 검색을 사용할 수 있어요.')
+      setMessage('지금은 장소 검색을 사용할 수 없어요. 잠시 후 다시 시도해 주세요.')
       return
     }
     if (!query.trim()) {
@@ -91,15 +96,15 @@ export function KakaoPlacePicker({
   return (
     <div className="kakao-place-picker">
       <button className="search-map-button" type="button" onClick={search} disabled={isSearching}>
-        <span aria-hidden="true">⌕</span>
-        {isSearching ? '카카오맵에서 검색 중...' : '카카오맵에서 장소 검색'}
+        <Search size={18} aria-hidden="true" />
+        {isSearching ? '카카오맵에서 검색 중…' : '카카오맵에서 장소 검색'}
       </button>
-      {message && (
+      {lastQuery === query && message && (
         <p className="search-map-message" aria-live="polite">
           {message}
         </p>
       )}
-      {results.length > 0 && (
+      {lastQuery === query && results.length > 0 && (
         <ul className="search-place-results" aria-label="카카오맵 장소 검색 결과">
           {results.map((place) => (
             <li key={place.id}>
@@ -113,9 +118,11 @@ export function KakaoPlacePicker({
                     longitude: Number(place.x),
                   })
                   setResults([])
-                  setMessage(`${place.place_name} 장소를 선택했어요.`)
+                  setLastQuery(place.place_name)
+                  setMessage('')
                 }}
               >
+                <MapPin size={20} aria-hidden="true" />
                 <strong>{place.place_name}</strong>
                 <small>{place.road_address_name || place.address_name}</small>
               </button>
@@ -123,14 +130,13 @@ export function KakaoPlacePicker({
           ))}
         </ul>
       )}
-      {latitude !== null && longitude !== null ? (
+      {hasLocation && (
+        <p className="search-place-selected" role="status">
+          <MapPin size={16} aria-hidden="true" /> {query} 장소를 선택했어요.
+        </p>
+      )}
+      {hasLocation && appKey && (
         <div className="search-kakao-map" ref={mapElement} aria-label="선택한 장소 지도" />
-      ) : (
-        <div className="search-map-placeholder" aria-label="장소 선택 전 지도">
-          <img src="/dasi-find-map-marker.svg" alt="다시찾음 지도 마커" />
-          <strong>장소를 선택하면 지도에 표시돼요.</strong>
-          <small>검은 핀 안에 다시찾음 로고가 들어간 전용 마커를 사용해요.</small>
-        </div>
       )}
     </div>
   )

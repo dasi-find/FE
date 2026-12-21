@@ -6,6 +6,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import {
   getSearchCard,
+  requestSearchCardAnalysis,
   updateSearchCard,
   type SearchCardDetail,
 } from '../features/searchCard/api/searchCardApi'
@@ -13,6 +14,7 @@ import { SearchCardEditPage } from './SearchCardEditPage'
 
 vi.mock('../features/searchCard/api/searchCardApi', () => ({
   getSearchCard: vi.fn(),
+  requestSearchCardAnalysis: vi.fn(),
   updateSearchCard: vi.fn(),
 }))
 vi.mock('../features/searchCard/components/KakaoPlacePicker', () => ({
@@ -47,13 +49,14 @@ vi.mock('../features/searchCard/components/KakaoPlacePicker', () => ({
 }))
 
 const mockedGetSearchCard = vi.mocked(getSearchCard)
+const mockedAnalyze = vi.mocked(requestSearchCardAnalysis)
 const mockedUpdateSearchCard = vi.mocked(updateSearchCard)
 
 const searchCard: SearchCardDetail = {
   id: 12,
   itemName: '남색 카드지갑',
   status: 'ACTIVE',
-  imageUrls: ['/wallet.jpg'],
+  images: [{ id: 310, imageUrl: '/wallet.jpg', imageType: 'ACTUAL' }],
   category: 'WALLET',
   colors: ['남색', '검정'],
   brand: '다시찾음',
@@ -71,25 +74,40 @@ const searchCard: SearchCardDetail = {
   },
   analysis: null,
   searchExpiresAt: '2026-09-16T23:59:59',
-  unreadCandidateCount: 2,
+  candidateCount: 2,
   bestCandidateScore: 82.4,
 }
 
 describe('SearchCardEditPage', () => {
   beforeEach(() => {
     mockedGetSearchCard.mockReset()
-    mockedUpdateSearchCard.mockReset()
+    mockedAnalyze.mockReset().mockResolvedValue({
+      analysisId: 802,
+      category: 'WALLET',
+      itemName: '카드지갑',
+      colors: ['검정'],
+      brand: null,
+      materials: ['가죽'],
+      ocrText: null,
+      features: ['작은 흠집'],
+      modelVersion: 'v2',
+    })
+    mockedUpdateSearchCard.mockReset().mockResolvedValue({
+      searchCardId: 12,
+      status: 'ACTIVE',
+      rematchScheduled: false,
+    })
   })
 
   it('기존 정보를 불러와 수정하고 상세 화면으로 돌아간다', async () => {
     const user = userEvent.setup()
-    mockedGetSearchCard.mockResolvedValue(searchCard)
-    mockedUpdateSearchCard.mockImplementation(async (_, request) => ({
+    const updated = {
       ...searchCard,
-      itemName: request.itemName,
-      colors: request.color,
-    }))
-    renderPage('/search-cards/12/edit')
+      itemName: '검정 카드지갑',
+      analysis: { features: ['작은 흠집'], modelVersion: 'v2' },
+    }
+    mockedGetSearchCard.mockResolvedValueOnce(searchCard).mockResolvedValueOnce(updated)
+    const client = renderPage('/search-cards/12/edit')
 
     const itemNameInput = await screen.findByRole('textbox', { name: '물품명' })
     expect(itemNameInput).toHaveValue('남색 카드지갑')
@@ -102,9 +120,19 @@ describe('SearchCardEditPage', () => {
     await user.click(screen.getByRole('button', { name: '변경사항 저장' }))
 
     await waitFor(() => expect(mockedUpdateSearchCard).toHaveBeenCalledTimes(1))
+    expect(mockedAnalyze).toHaveBeenCalledWith(
+      expect.objectContaining({
+        itemName: '검정 카드지갑',
+        featureDescription: searchCard.featureDescription,
+        imageIds: [310],
+      }),
+    )
+    expect(mockedAnalyze.mock.calls[0][0]).not.toHaveProperty('material')
     expect(mockedUpdateSearchCard).toHaveBeenCalledWith(
       12,
       expect.objectContaining({
+        analysisId: 802,
+        material: '가죽',
         category: 'WALLET',
         itemName: '검정 카드지갑',
         color: ['남색', '검정'],
@@ -112,7 +140,10 @@ describe('SearchCardEditPage', () => {
         lostEndTime: '15:30',
       }),
     )
+    expect(mockedUpdateSearchCard.mock.calls[0][1]).not.toHaveProperty('imageIds')
     expect(await screen.findByText('상세 화면')).toBeInTheDocument()
+    expect(mockedGetSearchCard).toHaveBeenCalledTimes(2)
+    expect(client.getQueryData(['search-card', 12])).toEqual(updated)
   })
 
   it('필수 정보를 지우면 API를 호출하지 않고 오류를 표시한다', async () => {
@@ -122,16 +153,73 @@ describe('SearchCardEditPage', () => {
 
     const itemNameInput = await screen.findByRole('textbox', { name: '물품명' })
     await user.clear(itemNameInput)
+    await user.clear(screen.getByRole('textbox', { name: '기억나는 특징' }))
     await user.click(screen.getByRole('button', { name: '변경사항 저장' }))
 
     expect(screen.getByText('물품명을 입력해 주세요.')).toBeInTheDocument()
+    expect(screen.getByText('기억나는 특징을 입력해 주세요.')).toBeInTheDocument()
+    expect(mockedAnalyze).not.toHaveBeenCalled()
     expect(mockedUpdateSearchCard).not.toHaveBeenCalled()
+  })
+
+  it('수정한 카드의 이전 후보 목록과 상세만 캐시에서 제거한다', async () => {
+    const user = userEvent.setup()
+    mockedGetSearchCard.mockResolvedValue(searchCard)
+    const client = renderPage('/search-cards/12/edit')
+    client.setQueryData(['candidates', 12], { pages: [] })
+    client.setQueryData(['candidate', 301], { searchCardId: 12 })
+    client.setQueryData(['candidates', 13], { pages: [] })
+    client.setQueryData(['candidate', 302], { searchCardId: 13 })
+
+    await user.click(await screen.findByRole('button', { name: '변경사항 저장' }))
+    await screen.findByText('상세 화면')
+
+    expect(client.getQueryData(['candidates', 12])).toBeUndefined()
+    expect(client.getQueryData(['candidate', 301])).toBeUndefined()
+    expect(client.getQueryData(['candidates', 13])).toEqual({ pages: [] })
+    expect(client.getQueryData(['candidate', 302])).toEqual({ searchCardId: 13 })
+  })
+
+  it.each(['분석', '수정'])('%s 실패 시 상세 캐시와 입력한 내용을 유지한다', async (step) => {
+    const user = userEvent.setup()
+    mockedGetSearchCard.mockResolvedValue(searchCard)
+    if (step === '분석') mockedAnalyze.mockRejectedValueOnce(new Error('분석 실패'))
+    else mockedUpdateSearchCard.mockRejectedValueOnce(new Error('저장 실패'))
+    const client = renderPage('/search-cards/12/edit')
+    client.setQueryData(['candidates', 12], { pages: [] })
+    client.setQueryData(['candidate', 301], { searchCardId: 12 })
+
+    const input = await screen.findByRole('textbox', { name: '물품명' })
+    await user.clear(input)
+    await user.type(input, '새 지갑')
+    await user.click(screen.getByRole('button', { name: '변경사항 저장' }))
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('저장하지 못했어요')
+    expect(input).toHaveValue('새 지갑')
+    expect(mockedUpdateSearchCard).toHaveBeenCalledTimes(step === '분석' ? 0 : 1)
+    expect(mockedGetSearchCard).toHaveBeenCalledOnce()
+    expect(client.getQueryData(['search-card', 12])).toEqual(searchCard)
+    expect(client.getQueryData(['candidates', 12])).toEqual({ pages: [] })
+    expect(client.getQueryData(['candidate', 301])).toEqual({ searchCardId: 12 })
+  })
+
+  it('수정 후 상세 재조회 실패 시 수정 응답으로 상세 캐시를 덮어쓰지 않는다', async () => {
+    const user = userEvent.setup()
+    mockedGetSearchCard
+      .mockResolvedValueOnce(searchCard)
+      .mockRejectedValueOnce(new Error('조회 실패'))
+    const client = renderPage('/search-cards/12/edit')
+    await user.click(await screen.findByRole('button', { name: '변경사항 저장' }))
+
+    expect(await screen.findByText('상세 화면')).toBeInTheDocument()
+    expect(mockedGetSearchCard).toHaveBeenCalledTimes(2)
+    expect(client.getQueryData(['search-card', 12])).toEqual(searchCard)
+    expect(client.getQueryState(['search-card', 12])?.isInvalidated).toBe(true)
   })
 
   it('장소명을 직접 바꾸면 지도 위치를 다시 선택하도록 안내한다', async () => {
     const user = userEvent.setup()
-    mockedGetSearchCard.mockResolvedValue(searchCard)
-    mockedUpdateSearchCard.mockResolvedValue(searchCard)
+    mockedGetSearchCard.mockResolvedValue({ ...searchCard, images: [] })
     renderPage('/search-cards/12/edit')
 
     const placeNameInput = await screen.findByRole('textbox', { name: '장소명' })
@@ -146,6 +234,7 @@ describe('SearchCardEditPage', () => {
     await user.click(screen.getByRole('button', { name: '변경사항 저장' }))
 
     await waitFor(() => expect(mockedUpdateSearchCard).toHaveBeenCalledTimes(1))
+    expect(mockedAnalyze).toHaveBeenCalledWith(expect.objectContaining({ imageIds: [] }))
     expect(mockedUpdateSearchCard).toHaveBeenCalledWith(
       12,
       expect.objectContaining({
@@ -184,7 +273,7 @@ describe('SearchCardEditPage', () => {
 
 function renderPage(initialEntry: string) {
   const queryClient = new QueryClient({
-    defaultOptions: { queries: { retry: false, gcTime: 0 } },
+    defaultOptions: { queries: { retry: false, gcTime: Infinity } },
   })
 
   render(
@@ -197,4 +286,5 @@ function renderPage(initialEntry: string) {
       </MemoryRouter>
     </QueryClientProvider>,
   )
+  return queryClient
 }

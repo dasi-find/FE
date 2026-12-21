@@ -11,6 +11,10 @@ import { HomePage } from './HomePage'
 
 vi.mock('../features/home/api/homeApi', () => ({ getHomeSummary: vi.fn() }))
 
+vi.mock('../features/candidate/api/candidateApi', () => ({
+  getCandidateDetail: vi.fn().mockRejectedValue(new Error('사진 없음')),
+}))
+
 const mockedGetHomeSummary = vi.mocked(getHomeSummary)
 
 const populatedHome: HomeSummary = {
@@ -54,22 +58,29 @@ describe('HomePage', () => {
     renderHome()
 
     expect(screen.getByText('안녕하세요, 민준님')).toBeInTheDocument()
-    expect(screen.getByRole('heading', { name: '확인할 소식부터 볼게요.' })).toBeInTheDocument()
-    expect(screen.queryByRole('link', { name: /새 수색 시작하기/ })).not.toBeInTheDocument()
-    expect(screen.getByRole('link', { name: '마이페이지' })).toHaveAttribute('href', '/profile')
-    expect((await screen.findByText('새 후보')).closest('a')).toHaveAttribute(
+    expect(await screen.findByRole('heading', { name: '새로운 후보가 있어요' })).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: '새 수색' })).toHaveAttribute(
       'href',
-      '/candidates/301',
+      '/search-cards/new',
     )
-    expect((await screen.findByText('남색 카드지갑')).closest('a')).toHaveAttribute(
+    expect(screen.getByRole('link', { name: '내 정보' })).toHaveAttribute('href', '/profile')
+    expect(screen.getByText('남색 카드지갑').closest('a')).toHaveAttribute(
+      'href',
+      '/search-cards/12',
+    )
+    expect(screen.getByText('후보 보기').closest('a')).toHaveAttribute(
       'href',
       '/search-cards/12/candidates',
     )
     expect(screen.getByText('8월 17일 · 판교역 인근')).toBeInTheDocument()
-    expect(screen.getByLabelText('새 후보 1개')).toHaveTextContent('!')
+    expect(screen.getByLabelText('새 후보')).toBeInTheDocument()
+    expect(await screen.findByLabelText('등록된 사진 없음')).toBeInTheDocument()
     expect(screen.getByText('검정색 반지갑').closest('a')).toHaveAttribute(
       'href',
       '/candidates/301',
+    )
+    expect(screen.getByRole('link', { name: '알림' })).toHaveAccessibleDescription(
+      '읽지 않은 알림 2개',
     )
     expect(screen.getByRole('link', { name: /알림/ })).toHaveAttribute('href', '/notifications')
   })
@@ -82,9 +93,36 @@ describe('HomePage', () => {
     })
     renderHome()
 
-    expect(await screen.findByText('진행 중인 수색이 없어요.')).toBeInTheDocument()
-    expect(screen.getByText(/수색 탭에서 잃어버린 물건을 등록/)).toBeInTheDocument()
-    expect(screen.queryByRole('link', { name: /수색 시작/ })).not.toBeInTheDocument()
+    expect(await screen.findByRole('link', { name: '잃어버린 물건 등록' })).toHaveAttribute(
+      'href',
+      '/search-cards/new',
+    )
+    expect(screen.queryByRole('link', { name: '새 수색' })).not.toBeInTheDocument()
+  })
+
+  it('미확인 후보 중 적합도가 가장 높은 후보를 먼저 보여준다', async () => {
+    const candidate = populatedHome.newCandidates[0]
+    mockedGetHomeSummary.mockResolvedValue({
+      ...populatedHome,
+      newCandidates: [
+        candidate,
+        { ...candidate, id: 302, totalScore: 94 },
+        { ...candidate, id: 303, totalScore: 99, isNew: false },
+      ],
+    })
+    renderHome()
+    expect((await screen.findByText('후보 확인하기')).closest('a')).toHaveAttribute(
+      'href',
+      '/candidates/302',
+    )
+  })
+
+  it('새 후보가 없으면 진행 상황과 기존 후보 보기만 표시한다', async () => {
+    mockedGetHomeSummary.mockResolvedValue({ ...populatedHome, newCandidates: [] })
+    renderHome()
+    expect(await screen.findByText('계속 수색하고 있어요')).toBeInTheDocument()
+    expect(screen.getByText('후보 보기')).toBeInTheDocument()
+    expect(screen.queryByText('후보 확인하기')).not.toBeInTheDocument()
   })
 
   it('조회 실패 후 다시 시도할 수 있다', async () => {

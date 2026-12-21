@@ -11,7 +11,7 @@ export function PlaceholderPage({ title, description, action }: PlaceholderPageP
   return (
     <main className="page-shell">
       <section className="placeholder-card">
-        <Link className="brand-link" to="/">
+        <Link viewTransition className="brand-link" to="/">
           다시찾음
         </Link>
         <h1>{title}</h1>

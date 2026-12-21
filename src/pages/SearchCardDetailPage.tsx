@@ -1,27 +1,32 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useState, type ReactNode } from 'react'
-import { Link, useNavigate, useParams } from 'react-router-dom'
+import { ChevronLeft, ChevronRight, CircleAlert } from 'lucide-react'
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
+import { Link, useLocation, useNavigate, useParams } from 'react-router-dom'
 
+import { BackLink } from '../app/router/BackLink'
+import { removeSearchCardCandidates } from '../features/candidate/api/candidateCache'
 import {
   closeSearchCard,
   deleteSearchCard,
   getSearchCard,
   markSearchCardFound,
+  type FoundReason,
   type SearchCardDetail,
-  type SearchCardStatus,
 } from '../features/searchCard/api/searchCardApi'
+import { SearchPhoto, SearchStatus } from '../features/searchCard/components/SearchCardSummary'
+import { categoryOptions } from '../features/searchCard/model/searchCardDraft'
 
-const statusLabels: Record<SearchCardStatus, string> = {
-  DRAFT: '작성 중',
-  ANALYZING: '분석 중',
-  ACTIVE: '수색 중',
-  FOUND: '찾음',
-  CLOSED: '종료',
-  EXPIRED: '기간 만료',
-}
+const foundReasons: { value: FoundReason; label: string }[] = [
+  { value: 'FOUND_BY_RECOMMENDATION', label: '다시찾음 후보를 통해 찾음' },
+  { value: 'FOUND_OTHER_WAY', label: '다른 방법으로 찾음' },
+]
 
 export function SearchCardDetailPage() {
   const { searchCardId } = useParams()
+  const from = useLocation().state?.from
+  const backTo = from === '/notifications' || from === '/home' ? from : '/search-cards'
+  const backLabel =
+    backTo === '/notifications' ? '알림' : backTo === '/home' ? '홈' : '수색카드 목록'
   const parsedSearchCardId = Number(searchCardId)
   const isValidId = Number.isSafeInteger(parsedSearchCardId) && parsedSearchCardId > 0
   const searchCardQuery = useQuery({
@@ -34,13 +39,15 @@ export function SearchCardDetailPage() {
     <main className="candidate-shell">
       <section className="candidate-screen">
         <header className="candidate-header">
-          <Link to="/search-cards" aria-label="수색카드 목록으로 돌아가기">
-            ‹
-          </Link>
+          <BackLink to={backTo} aria-label={`${backLabel}으로 돌아가기`}>
+            <ChevronLeft size={27} aria-hidden="true" />
+          </BackLink>
           <strong>수색카드 상세</strong>
           {isValidId && searchCardQuery.data?.status === 'ACTIVE' ? (
             <Link
+              viewTransition
               className="search-card-detail-edit-link"
+              state={{ from: backTo }}
               to={`/search-cards/${parsedSearchCardId}/edit`}
               aria-label="수색카드 수정"
             >
@@ -92,9 +99,13 @@ function SearchCardDetailContent({ searchCard }: { searchCard: SearchCardDetail 
   const navigate = useNavigate()
   const queryClient = useQueryClient()
   const [isFoundDialogOpen, setIsFoundDialogOpen] = useState(false)
+  const [foundReason, setFoundReason] = useState<FoundReason>()
   const [isCloseDialogOpen, setIsCloseDialogOpen] = useState(false)
   const [isDeleteDialogOpen, setIsDeleteDialogOpen] = useState(false)
   const canDelete = ['FOUND', 'CLOSED', 'EXPIRED'].includes(searchCard.status)
+  const { analysis, candidateCount, unreadCandidateCount } = searchCard
+  const showUnread = candidateCount == null && unreadCandidateCount != null
+  const count = candidateCount ?? unreadCandidateCount
   const closeMutation = useMutation({
     mutationFn: () => closeSearchCard(searchCard.id),
     onSuccess: async (closedSearchCard) => {
@@ -109,7 +120,7 @@ function SearchCardDetailContent({ searchCard }: { searchCard: SearchCardDetail 
     },
   })
   const foundMutation = useMutation({
-    mutationFn: () => markSearchCardFound(searchCard.id),
+    mutationFn: (reason: FoundReason) => markSearchCardFound(searchCard.id, reason),
     onSuccess: async (foundSearchCard) => {
       queryClient.setQueryData<SearchCardDetail>(['search-card', searchCard.id], (current) =>
         current ? { ...current, status: foundSearchCard.status } : current,
@@ -124,12 +135,13 @@ function SearchCardDetailContent({ searchCard }: { searchCard: SearchCardDetail 
   const deleteMutation = useMutation({
     mutationFn: () => deleteSearchCard(searchCard.id),
     onSuccess: async () => {
+      removeSearchCardCandidates(queryClient, searchCard.id)
       queryClient.removeQueries({ queryKey: ['search-card', searchCard.id], exact: true })
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: ['search-cards'] }),
         queryClient.invalidateQueries({ queryKey: ['home-summary'] }),
       ])
-      navigate('/search-cards', { replace: true })
+      navigate('/search-cards', { replace: true, viewTransition: true })
     },
   })
 
@@ -137,19 +149,20 @@ function SearchCardDetailContent({ searchCard }: { searchCard: SearchCardDetail 
     <>
       <article className="search-card-detail-hero">
         <div className="search-card-detail-image">
-          {searchCard.imageUrls[0] ? (
-            <img src={searchCard.imageUrls[0]} alt={`${searchCard.itemName} 대표 사진`} />
-          ) : (
-            <span aria-hidden="true">⌕</span>
-          )}
+          <SearchPhoto
+            src={searchCard.images?.[0]?.imageUrl ?? searchCard.imageUrls?.[0]}
+            alt={`${searchCard.itemName} 대표 사진`}
+          />
         </div>
         <div className="search-card-detail-title">
-          <span>{statusLabels[searchCard.status]}</span>
+          <SearchStatus status={searchCard.status} />
           <h1>{searchCard.itemName}</h1>
           <p>
             {formatDate(searchCard.lostDate)} · {searchCard.lostLocation.placeName}
           </p>
         </div>
+      </article>
+      <div className="search-card-detail-summary">
         <div className="search-card-detail-score">
           <span>최고 적합도</span>
           <strong>
@@ -158,12 +171,9 @@ function SearchCardDetailContent({ searchCard }: { searchCard: SearchCardDetail 
               : `${Math.round(searchCard.bestCandidateScore)}점`}
           </strong>
         </div>
-      </article>
-
-      <div className="search-card-detail-summary">
         <div>
-          <span>미확인 후보</span>
-          <strong>{searchCard.unreadCandidateCount}개</strong>
+          <span>{showUnread ? '미확인 후보' : '전체 후보'}</span>
+          <strong>{count == null ? '—' : `${count}개`}</strong>
         </div>
         <div>
           <span>수색 만료일</span>
@@ -171,21 +181,35 @@ function SearchCardDetailContent({ searchCard }: { searchCard: SearchCardDetail 
         </div>
       </div>
 
-      <Link className="search-card-candidate-link" to={`/search-cards/${searchCard.id}/candidates`}>
+      <Link
+        viewTransition
+        className="search-card-candidate-link"
+        state={{ from: `/search-cards/${searchCard.id}` }}
+        to={`/search-cards/${searchCard.id}/candidates`}
+      >
         후보 목록 확인하기
-        <span aria-hidden="true">›</span>
+        {candidateCount != null && unreadCandidateCount != null && (
+          <span>미확인 {unreadCandidateCount}개</span>
+        )}
+        <ChevronRight size={20} aria-hidden="true" />
       </Link>
 
-      <DetailSection number="01" title="기본정보">
+      <DetailSection title="기본 정보">
         <dl className="search-card-detail-grid">
-          <DetailRow label="카테고리" value={searchCard.category} />
+          <DetailRow
+            label="카테고리"
+            value={
+              categoryOptions.find(({ value }) => value === searchCard.category)?.label ??
+              searchCard.category
+            }
+          />
           <DetailRow label="색상" value={searchCard.colors.join(' · ') || '정보 없음'} />
           <DetailRow label="브랜드" value={searchCard.brand || '정보 없음'} />
           <DetailRow label="재질" value={searchCard.material || '정보 없음'} />
         </dl>
       </DetailSection>
 
-      <DetailSection number="02" title="분실 정보">
+      <DetailSection title="분실 정보">
         <dl className="search-card-detail-grid">
           <DetailRow label="날짜" value={formatDate(searchCard.lostDate)} />
           <DetailRow
@@ -200,25 +224,23 @@ function SearchCardDetailContent({ searchCard }: { searchCard: SearchCardDetail 
         )}
       </DetailSection>
 
-      <DetailSection number="03" title="기억나는 특징">
+      <DetailSection title="기억나는 특징">
         <p className="search-card-detail-description">
           {searchCard.featureDescription || '입력된 특징이 없어요.'}
         </p>
       </DetailSection>
 
-      <DetailSection number="04" title="AI 분석 결과">
-        {searchCard.analysis ? (
+      <DetailSection title="AI 분석 결과">
+        {analysis ? (
           <dl className="search-card-detail-grid">
-            <DetailRow label="분석 종류" value={searchCard.analysis.itemName} />
-            <DetailRow
-              label="분석 색상"
-              value={searchCard.analysis.colors.join(' · ') || '정보 없음'}
-            />
-            <DetailRow
-              label="추출 특징"
-              value={searchCard.analysis.features.join(' · ') || '정보 없음'}
-            />
-            <DetailRow label="추출 문자" value={searchCard.analysis.ocrText || '정보 없음'} />
+            {analysis.itemName && <DetailRow label="분석 종류" value={analysis.itemName} />}
+            {analysis.colors && (
+              <DetailRow label="분석 색상" value={analysis.colors.join(' · ') || '정보 없음'} />
+            )}
+            <DetailRow label="추출 특징" value={analysis.features.join(' · ') || '정보 없음'} />
+            {analysis.ocrText !== undefined && (
+              <DetailRow label="추출 문자" value={analysis.ocrText || '정보 없음'} />
+            )}
           </dl>
         ) : (
           <p className="search-card-detail-description">저장된 AI 분석 결과가 없어요.</p>
@@ -228,7 +250,6 @@ function SearchCardDetailContent({ searchCard }: { searchCard: SearchCardDetail 
       {searchCard.status === 'ACTIVE' && (
         <section className="search-card-detail-actions">
           <h2>수색 관리</h2>
-          <p>물건을 찾았다면 찾음 완료로 기록하고, 그 외에는 수색만 종료할 수 있어요.</p>
           <div className="search-card-status-actions">
             <button
               className="search-card-found-button"
@@ -247,151 +268,168 @@ function SearchCardDetailContent({ searchCard }: { searchCard: SearchCardDetail 
       {canDelete && (
         <section className="search-card-detail-actions search-card-delete-actions">
           <h2>수색카드 관리</h2>
-          <p>더 이상 보관할 필요가 없는 수색카드를 목록에서 완전히 삭제할 수 있어요.</p>
           <button type="button" onClick={() => setIsDeleteDialogOpen(true)}>
             수색카드 삭제
           </button>
         </section>
       )}
 
-      {isFoundDialogOpen && (
-        <div className="search-card-close-backdrop">
-          <div
-            className="search-card-close-dialog search-card-found-dialog"
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="search-card-found-title"
-          >
-            <span aria-hidden="true">✓</span>
-            <h2 id="search-card-found-title">물건을 찾았나요?</h2>
-            <p>찾음 완료로 기록하면 새로운 후보 알림이 멈추고 수색 상태가 완료로 변경돼요.</p>
-            {foundMutation.isError && (
-              <p className="search-card-close-error" role="alert">
-                찾음 완료를 처리하지 못했어요. 다시 시도해 주세요.
-              </p>
-            )}
-            <div>
-              <button
-                type="button"
-                disabled={foundMutation.isPending}
-                onClick={() => foundMutation.mutate()}
-              >
-                {foundMutation.isPending ? '처리 중...' : '찾음 완료하기'}
-              </button>
-              <button
-                type="button"
-                disabled={foundMutation.isPending}
-                onClick={() => {
+      <ActionSheet
+        open={isFoundDialogOpen}
+        title="물건을 찾았나요?"
+        description="찾은 방법을 선택해 주세요. 완료하면 새 후보 알림이 멈춰요."
+        confirm="찾음 완료하기"
+        pending="처리 중…"
+        error="찾음 완료를 처리하지 못했어요. 다시 시도해 주세요."
+        mutation={foundMutation}
+        onConfirm={foundReason ? () => foundMutation.mutate(foundReason) : undefined}
+        onCancel={() => {
+          setFoundReason(undefined)
+          setIsFoundDialogOpen(false)
+        }}
+      >
+        <fieldset
+          className="search-found-options"
+          aria-label="찾은 방법"
+          disabled={foundMutation.isPending}
+        >
+          {foundReasons.map(({ value, label }) => (
+            <label key={value}>
+              <input
+                type="radio"
+                name="foundReason"
+                value={value}
+                checked={foundReason === value}
+                onChange={() => {
                   foundMutation.reset()
-                  setIsFoundDialogOpen(false)
+                  setFoundReason(value)
                 }}
-              >
-                취소
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {isCloseDialogOpen && (
-        <div className="search-card-close-backdrop">
-          <div
-            className="search-card-close-dialog"
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="search-card-close-title"
-          >
-            <span aria-hidden="true">!</span>
-            <h2 id="search-card-close-title">수색을 종료할까요?</h2>
-            <p>
-              종료하면 새로운 후보 알림을 받을 수 없어요. 수색카드와 기존 후보는 계속 확인할 수
-              있어요.
-            </p>
-            {closeMutation.isError && (
-              <p className="search-card-close-error" role="alert">
-                수색을 종료하지 못했어요. 다시 시도해 주세요.
-              </p>
-            )}
-            <div>
-              <button
-                type="button"
-                disabled={closeMutation.isPending}
-                onClick={() => closeMutation.mutate()}
-              >
-                {closeMutation.isPending ? '종료 중...' : '종료하기'}
-              </button>
-              <button
-                type="button"
-                disabled={closeMutation.isPending}
-                onClick={() => {
-                  closeMutation.reset()
-                  setIsCloseDialogOpen(false)
-                }}
-              >
-                계속 수색하기
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {isDeleteDialogOpen && (
-        <div className="search-card-close-backdrop">
-          <div
-            className="search-card-close-dialog search-card-delete-dialog"
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="search-card-delete-title"
-          >
-            <span aria-hidden="true">!</span>
-            <h2 id="search-card-delete-title">수색카드를 삭제할까요?</h2>
-            <p>삭제하면 수색카드와 연결된 후보 기록을 다시 확인할 수 없어요.</p>
-            {deleteMutation.isError && (
-              <p className="search-card-close-error" role="alert">
-                수색카드를 삭제하지 못했어요. 다시 시도해 주세요.
-              </p>
-            )}
-            <div>
-              <button
-                type="button"
-                disabled={deleteMutation.isPending}
-                onClick={() => deleteMutation.mutate()}
-              >
-                {deleteMutation.isPending ? '삭제 중...' : '삭제하기'}
-              </button>
-              <button
-                type="button"
-                disabled={deleteMutation.isPending}
-                onClick={() => {
-                  deleteMutation.reset()
-                  setIsDeleteDialogOpen(false)
-                }}
-              >
-                취소
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+              />
+              {label}
+            </label>
+          ))}
+        </fieldset>
+      </ActionSheet>
+      <ActionSheet
+        open={isCloseDialogOpen}
+        title="수색을 종료할까요?"
+        description="새 후보 알림이 멈춰요. 수색카드와 기존 후보는 계속 확인할 수 있어요."
+        confirm="종료하기"
+        pending="종료 중…"
+        cancel="계속 수색하기"
+        error="수색을 종료하지 못했어요. 다시 시도해 주세요."
+        destructive
+        mutation={closeMutation}
+        onConfirm={() => closeMutation.mutate()}
+        onCancel={() => setIsCloseDialogOpen(false)}
+      />
+      <ActionSheet
+        open={isDeleteDialogOpen}
+        title="수색카드를 삭제할까요?"
+        description="삭제하면 수색카드와 연결된 후보 기록을 다시 확인할 수 없어요."
+        confirm="삭제하기"
+        pending="삭제 중…"
+        error="수색카드를 삭제하지 못했어요. 다시 시도해 주세요."
+        destructive
+        mutation={deleteMutation}
+        onConfirm={() => deleteMutation.mutate()}
+        onCancel={() => setIsDeleteDialogOpen(false)}
+      />
     </>
   )
 }
 
-function DetailSection({
-  number,
+function ActionSheet({
+  open,
   title,
+  description,
+  confirm,
+  pending,
+  cancel = '취소',
+  error,
+  destructive,
+  mutation,
   children,
+  onConfirm,
+  onCancel,
 }: {
-  number: string
+  open: boolean
   title: string
-  children: ReactNode
+  description: string
+  confirm: string
+  pending: string
+  cancel?: string
+  error: string
+  destructive?: boolean
+  mutation: { isPending: boolean; isError: boolean; reset: () => void }
+  children?: ReactNode
+  onConfirm: (() => void) | undefined
+  onCancel: () => void
 }) {
+  const dialogRef = useRef<HTMLDialogElement>(null)
+  const titleId = useId()
+  const descriptionId = useId()
+
+  useEffect(() => {
+    const dialog = dialogRef.current
+    if (!dialog || open === dialog.open) return
+    if (!dialog.showModal) dialog.open = open
+    else if (open) dialog.showModal()
+    else dialog.close()
+  }, [open])
+
+  const dismiss = () => {
+    if (mutation.isPending) return
+    mutation.reset()
+    onCancel()
+  }
+
+  return (
+    <dialog
+      ref={dialogRef}
+      className="search-action-sheet"
+      aria-labelledby={titleId}
+      aria-describedby={descriptionId}
+      aria-modal="true"
+      onClick={(event) => {
+        if (event.target === event.currentTarget) dismiss()
+      }}
+      onCancel={(event) => {
+        event.preventDefault()
+        dismiss()
+      }}
+    >
+      <div>
+        <h2 id={titleId}>{title}</h2>
+        <p id={descriptionId}>{description}</p>
+        {children}
+        {mutation.isError && (
+          <p className="search-submit-error" role="alert">
+            {error}
+          </p>
+        )}
+        <div className="search-action-buttons">
+          <button type="button" disabled={mutation.isPending} onClick={dismiss}>
+            {cancel}
+          </button>
+          <button
+            type="button"
+            className={destructive ? 'is-destructive' : ''}
+            disabled={mutation.isPending || !onConfirm}
+            onClick={onConfirm}
+          >
+            {mutation.isPending ? pending : confirm}
+          </button>
+        </div>
+      </div>
+    </dialog>
+  )
+}
+
+function DetailSection({ title, children }: { title: string; children: ReactNode }) {
   return (
     <section className="search-card-detail-section">
-      <h2>
-        <span>{number}</span>
-        {title}
-      </h2>
+      <h2>{title}</h2>
       {children}
     </section>
   )
@@ -421,7 +459,7 @@ function SearchCardDetailState({
 }) {
   return (
     <div className="search-card-detail-state" role="alert">
-      <span aria-hidden="true">!</span>
+      <CircleAlert aria-hidden="true" size={40} strokeWidth={1.7} />
       <strong>{title}</strong>
       <p>{description}</p>
       {onRetry && (
@@ -429,7 +467,11 @@ function SearchCardDetailState({
           {isRetrying ? '불러오는 중...' : '다시 시도'}
         </button>
       )}
-      {listLink && <Link to="/search-cards">목록으로 돌아가기</Link>}
+      {listLink && (
+        <Link viewTransition to="/search-cards">
+          목록으로 돌아가기
+        </Link>
+      )}
     </div>
   )
 }

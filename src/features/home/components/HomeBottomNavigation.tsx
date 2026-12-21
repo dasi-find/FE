@@ -1,47 +1,85 @@
+import { skipToken, useQuery } from '@tanstack/react-query'
+import { Bell, House, Layers, UserRound } from 'lucide-react'
 import { Link } from 'react-router-dom'
 
+import type { NotificationUnreadCountResult } from '../../notification/api/notificationApi'
+import { getHomeSummary } from '../api/homeApi'
+
+const tabs = [
+  { id: 'home', title: '홈', to: '/home', icon: House },
+  { id: 'search', title: '내 수색', to: '/search-cards', icon: Layers },
+  { id: 'notifications', title: '알림', to: '/notifications', icon: Bell },
+  { id: 'profile', title: '내 정보', to: '/profile', icon: UserRound },
+] as const
+
 type HomeBottomNavigationProps = {
-  active?: 'home' | 'search' | 'notifications'
+  active: (typeof tabs)[number]['id']
   unreadNotificationCount?: number
 }
 
 export function HomeBottomNavigation({
   active,
-  unreadNotificationCount = 0,
+  unreadNotificationCount,
 }: HomeBottomNavigationProps) {
+  const home = useQuery({
+    queryKey: ['home-summary'],
+    queryFn: getHomeSummary,
+    enabled: active === 'profile' || active === 'search',
+    retry: false,
+    select: (data) => data.unreadNotificationCount,
+  })
+  const count = useQuery({
+    queryKey: ['notifications', 'unread-count'],
+    queryFn: skipToken,
+    select: (data: NotificationUnreadCountResult) => data.unreadCount,
+  })
+  const unread =
+    unreadNotificationCount ??
+    (count.dataUpdatedAt > home.dataUpdatedAt ? count.data : home.data) ??
+    0
   return (
     <nav className="home-bottom-nav" aria-label="주요 메뉴">
-      <Link
-        className={`home-nav-item ${active === 'home' ? 'is-active' : ''}`}
-        to="/home"
-        aria-current={active === 'home' ? 'page' : undefined}
-      >
-        <span aria-hidden="true">⌂</span>홈
-      </Link>
-      <Link
-        className={`home-nav-item ${active === 'search' ? 'is-active' : ''}`}
-        to="/search-cards"
-        aria-current={active === 'search' ? 'page' : undefined}
-      >
-        <span aria-hidden="true">＋</span>
-        수색
-      </Link>
-      <Link
-        className={`home-nav-item ${active === 'notifications' ? 'is-active' : ''}`}
-        to="/notifications"
-        aria-current={active === 'notifications' ? 'page' : undefined}
-      >
-        <span className="home-nav-icon" aria-hidden="true">
-          <svg viewBox="0 0 24 24">
-            <path d="M6.5 10.5c0-3.4 2.1-5.8 5.5-5.8s5.5 2.4 5.5 5.8v3.1l1.4 2.4H5.1l1.4-2.4v-3.1Z" />
-            <path d="M9.8 18.2c.5.8 1.2 1.2 2.2 1.2s1.7-.4 2.2-1.2" />
-          </svg>
-          {unreadNotificationCount > 0 && (
-            <b>{unreadNotificationCount > 99 ? '99+' : unreadNotificationCount}</b>
-          )}
+      {tabs.map(({ id, title, to, icon: Icon }) => (
+        <Link
+          key={id}
+          to={to}
+          viewTransition
+          aria-current={active === id ? 'page' : undefined}
+          aria-label={title}
+          aria-describedby={
+            id === 'notifications' && unread > 0 ? 'tab-unread-description' : undefined
+          }
+          className="home-nav-item"
+          onClick={
+            active === id
+              ? (event) => {
+                  if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
+                  event.preventDefault()
+                  const screen = event.currentTarget.closest('section')
+                  const content = screen?.querySelector<HTMLElement>('[data-tab-scroll]') ?? screen
+                  content?.scrollTo?.({
+                    top: 0,
+                    behavior: window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+                      ? 'instant'
+                      : 'smooth',
+                  })
+                }
+              : undefined
+          }
+        >
+          {active === id && <span aria-hidden="true" className="nav-highlight" />}
+          <span className="home-nav-icon" aria-hidden="true">
+            <Icon size={23} strokeWidth={active === id ? 2.35 : 1.85} />
+            {id === 'notifications' && unread > 0 && <b>{unread > 99 ? '99+' : unread}</b>}
+          </span>
+          {title}
+        </Link>
+      ))}
+      {unread > 0 && (
+        <span id="tab-unread-description" hidden>
+          읽지 않은 알림 {unread}개
         </span>
-        알림
-      </Link>
+      )}
     </nav>
   )
 }

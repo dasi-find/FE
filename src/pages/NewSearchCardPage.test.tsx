@@ -1,3 +1,4 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router-dom'
@@ -75,6 +76,35 @@ describe('NewSearchCardPage', () => {
     expect(screen.getByText('대표 색상을 입력해 주세요.')).toBeInTheDocument()
   })
 
+  it('입력한 값을 유지하면서 단계가 바뀔 때마다 새 제목으로 초점을 옮긴다', async () => {
+    const user = userEvent.setup()
+    renderPage()
+
+    await user.click(screen.getByRole('button', { name: '가방' }))
+    await user.type(screen.getByLabelText('물품명'), '백팩')
+    await user.type(screen.getByLabelText('대표 색상'), '초록')
+    await user.click(screen.getByRole('button', { name: '다음' }))
+    expect(screen.getByRole('progressbar')).toHaveAttribute('aria-valuenow', '2')
+    expect(screen.getByRole('heading')).toHaveFocus()
+
+    await user.type(screen.getByLabelText('기억나는 특징'), '작은 가죽 손잡이')
+    await user.click(screen.getByRole('button', { name: '이전 단계' }))
+    expect(screen.getByRole('progressbar')).toHaveAttribute('aria-valuenow', '1')
+    expect(screen.getByRole('heading')).toHaveFocus()
+    expect(screen.getByRole('button', { name: '가방', pressed: true })).toBeInTheDocument()
+    expect(screen.getByLabelText('물품명')).toHaveValue('백팩')
+
+    await user.click(screen.getByRole('button', { name: '다음' }))
+    expect(screen.getByLabelText('기억나는 특징')).toHaveValue('작은 가죽 손잡이')
+    await user.click(screen.getByRole('button', { name: '다음' }))
+    await user.click(screen.getByRole('button', { name: '대략적인 시간' }))
+    expect(screen.getByLabelText('시작 시간')).toBeInTheDocument()
+    expect(screen.getByLabelText('종료 시간')).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'AI로 분석하기' }))
+    expect(screen.getByText('카카오맵 검색 결과에서 장소를 선택해 주세요.')).toBeInTheDocument()
+    expect(mockedAnalysis).not.toHaveBeenCalled()
+  })
+
   it('세 단계 입력을 유지하고 분석 후 수색을 시작한다', async () => {
     const user = userEvent.setup()
     mockedAnalysis.mockResolvedValue({
@@ -94,7 +124,9 @@ describe('NewSearchCardPage', () => {
       searchExpiresAt: '2026-09-16T23:59:59',
       initialCandidateCount: 3,
     })
-    renderPage()
+    const queryClient = renderPage()
+    queryClient.setQueryData(['home-summary'], { activeSearchCards: [] })
+    queryClient.setQueryData(['search-cards', 'ACTIVE', 0], { content: [] })
 
     await user.click(screen.getByRole('button', { name: '지갑' }))
     await user.type(screen.getByLabelText('물품명'), '남색 카드지갑')
@@ -149,6 +181,8 @@ describe('NewSearchCardPage', () => {
     await user.click(screen.getByRole('button', { name: '이 내용으로 수색 시작' }))
     expect(await screen.findByRole('heading', { name: '수색을 시작했어요.' })).toBeInTheDocument()
     expect(screen.getByText('현재 확인할 후보 3개')).toBeInTheDocument()
+    expect(queryClient.getQueryState(['home-summary'])?.isInvalidated).toBe(true)
+    expect(queryClient.getQueryState(['search-cards', 'ACTIVE', 0])?.isInvalidated).toBe(true)
   })
 
   it('이미지 업로드 후 분석이 실패하면 업로드된 이미지를 정리한다', async () => {
@@ -242,9 +276,13 @@ describe('NewSearchCardPage', () => {
 })
 
 function renderPage() {
+  const queryClient = new QueryClient()
   render(
-    <MemoryRouter initialEntries={['/search-cards/new']}>
-      <NewSearchCardPage />
-    </MemoryRouter>,
+    <QueryClientProvider client={queryClient}>
+      <MemoryRouter initialEntries={['/search-cards/new']}>
+        <NewSearchCardPage />
+      </MemoryRouter>
+    </QueryClientProvider>,
   )
+  return queryClient
 }
