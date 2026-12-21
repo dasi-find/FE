@@ -21,7 +21,7 @@ describe('LandingPage', () => {
     ])
     render(<RouterProvider router={router} />)
     expect(screen.getByText('Refind')).toBeInTheDocument()
-    expect(screen.getByAltText('')).toHaveAttribute('src', '/refind-mark.svg')
+    expect(screen.queryByAltText('')).not.toBeInTheDocument()
     expect(
       screen.getByRole('heading', { name: /잃어버린 물건.*한 번만 등록하세요/ }),
     ).toBeInTheDocument()

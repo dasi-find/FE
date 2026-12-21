@@ -31,9 +31,6 @@ export function LandingPage() {
             비슷한 후보가 생기면 알려드려요.
           </p>
         </div>
-        <div className="landing-mark">
-          <img src="/refind-mark.svg" alt="" width="100" height="100" fetchPriority="high" />
-        </div>
         <footer className="landing-actions">
           <Link
             viewTransition
