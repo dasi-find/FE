@@ -97,6 +97,12 @@
 .search-form {
   gap: 21px;
 }
+.search-location-fields {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  min-width: 0;
+}
 .search-field > span,
 .search-fieldset legend {
   padding: 0;
@@ -420,6 +426,61 @@
 }
 
 /* Analysis and confirmation */
+.search-review-note {
+  margin: -18px 0 16px;
+  font-size: 15px;
+  color: var(--secondary);
+}
+.search-review-fields {
+  gap: 12px;
+}
+.search-review-fields .search-chips button {
+  min-height: 64px;
+  gap: 3px;
+}
+.search-review-fields .search-field:has(input) {
+  grid-template-columns: 92px minmax(0, 1fr);
+  align-items: center;
+  gap: 5px;
+}
+.search-review-fields .search-field input {
+  min-height: 44px;
+  padding: 9px 12px;
+}
+.search-review-fields .search-field input + small {
+  grid-column: 2;
+}
+.search-review-fields .search-field textarea {
+  min-height: 76px;
+}
+.search-materials {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  flex-wrap: wrap;
+  font-size: 14px;
+  color: var(--secondary);
+  margin-top: -8px;
+}
+.search-materials button {
+  padding: 8px 12px;
+  border-radius: 16px;
+  background: var(--background);
+}
+.search-materials button[aria-pressed='true'] {
+  background: var(--tint);
+  color: var(--blue);
+}
+.search-review-location {
+  margin-top: 12px;
+  font-size: 15px;
+}
+.search-analysis-section summary {
+  padding: 12px 0;
+  font-size: 14px;
+  color: var(--blue);
+  cursor: pointer;
+}
 .search-analysis-heading {
   display: flex;
   align-items: center;

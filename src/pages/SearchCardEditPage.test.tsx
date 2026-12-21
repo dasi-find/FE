@@ -146,6 +146,35 @@ describe('SearchCardEditPage', () => {
     expect(client.getQueryData(['search-card', 12])).toEqual(updated)
   })
 
+  it('텍스트 분석으로 다른 재질이 제안돼도 사용자가 확정한 재질을 저장한다', async () => {
+    const user = userEvent.setup()
+    mockedGetSearchCard.mockResolvedValue(searchCard)
+    mockedAnalyze.mockResolvedValueOnce({
+      analysisId: 805,
+      category: 'WALLET',
+      itemName: searchCard.itemName,
+      colors: searchCard.colors,
+      brand: null,
+      materials: ['천'],
+      ocrText: null,
+      features: ['작은 흠집'],
+      modelVersion: 'text-rules-v1',
+    })
+    renderPage('/search-cards/12/edit')
+
+    const material = await screen.findByRole('textbox', { name: '재질 (선택)' })
+    expect(material).toHaveValue('가죽')
+    await user.clear(material)
+    await user.type(material, '인조 가죽')
+    await user.click(screen.getByRole('button', { name: '변경사항 저장' }))
+    await screen.findByText('상세 화면')
+
+    expect(mockedUpdateSearchCard).toHaveBeenCalledWith(
+      12,
+      expect.objectContaining({ analysisId: 805, material: '인조 가죽' }),
+    )
+  })
+
   it('필수 정보를 지우면 API를 호출하지 않고 오류를 표시한다', async () => {
     const user = userEvent.setup()
     mockedGetSearchCard.mockResolvedValue(searchCard)

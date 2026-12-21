@@ -20,12 +20,18 @@ export const basicInfoSchema = z
       .trim()
       .min(1, '물품명을 입력해 주세요.')
       .max(100, '물품명은 100자 이하로 입력해 주세요.'),
-    colors: z.string().trim().min(1, '대표 색상을 입력해 주세요.'),
+    colors: z.string(),
     brand: z.string().trim().max(100, '브랜드는 100자 이하로 입력해 주세요.'),
   })
   .superRefine((value, context) => {
     const colors = parseColors(value.colors)
-    if (colors.length > 10) {
+    if (!colors.length) {
+      context.addIssue({
+        code: 'custom',
+        path: ['colors'],
+        message: '대표 색상을 입력해 주세요.',
+      })
+    } else if (colors.length > 10) {
       context.addIssue({
         code: 'custom',
         path: ['colors'],
@@ -36,6 +42,12 @@ export const basicInfoSchema = z
         code: 'custom',
         path: ['colors'],
         message: '각 색상은 50자 이하로 입력해 주세요.',
+      })
+    } else if (new Set(colors).size !== colors.length) {
+      context.addIssue({
+        code: 'custom',
+        path: ['colors'],
+        message: '같은 색상은 한 번만 입력해 주세요.',
       })
     }
   })
