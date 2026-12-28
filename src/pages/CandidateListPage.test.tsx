@@ -1,7 +1,14 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { act, fireEvent, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { MemoryRouter, Route, Routes } from 'react-router-dom'
+import {
+  MemoryRouter,
+  parsePath,
+  Route,
+  Routes,
+  useLocation,
+  useNavigationType,
+} from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { getCandidates, type CandidateSummary } from '../features/candidate/api/candidateApi'
@@ -13,6 +20,21 @@ vi.mock('../features/candidate/api/candidateApi', () => ({ getCandidates: vi.fn(
 vi.mock('../features/searchCard/api/searchCardApi', () => ({ getSearchCard: vi.fn() }))
 
 const mockedGetCandidates = vi.mocked(getCandidates)
+
+const excludedCandidate: CandidateSummary = {
+  candidateId: 303,
+  rank: null,
+  itemName: '제외했던 지갑',
+  color: null,
+  foundDate: null,
+  storagePlace: null,
+  imageUrl: null,
+  totalScore: 88,
+  isNew: true,
+  feedback: 'NOT_MINE',
+  reasons: ['물품 분류가 같아요.'],
+  evidenceCoverage: 0.5,
+}
 
 describe('CandidateListPage', () => {
   beforeEach(() => mockedGetCandidates.mockReset())
@@ -65,7 +87,8 @@ describe('CandidateListPage', () => {
     expect(screen.getByText('추천 2위').closest('a')).toHaveTextContent('남색 지갑')
     expect(screen.getByText('!')).toBeInTheDocument()
     expect(screen.getByText('확인 필요')).toBeInTheDocument()
-    expect(mockedGetCandidates).toHaveBeenCalledWith(12, 0)
+    expect(screen.queryByText(/근거 충족도/)).not.toBeInTheDocument()
+    expect(mockedGetCandidates).toHaveBeenCalledWith(12, 0, false)
 
     fireEvent.error(screen.getByRole('img', { name: '검정색 반지갑 습득물' }))
     expect(screen.getByRole('img', { name: '사진을 불러오지 못했어요.' })).toBeInTheDocument()
@@ -105,9 +128,9 @@ describe('CandidateListPage', () => {
     expect(screen.getAllByRole('listitem')).toHaveLength(6)
     expect(screen.queryByRole('button', { name: '후보 더 보기' })).not.toBeInTheDocument()
     expect(mockedGetCandidates.mock.calls).toEqual([
-      [12, 0],
-      [12, 1],
-      [12, 1],
+      [12, 0, false],
+      [12, 1, false],
+      [12, 1, false],
     ])
   })
 
@@ -117,6 +140,81 @@ describe('CandidateListPage', () => {
 
     expect(await screen.findByText('아직 표시할 후보가 없어요.')).toBeInTheDocument()
     expect(getSearchCard).not.toHaveBeenCalled()
+  })
+
+  it('추천이 없어도 제외한 후보를 열고 목록 주소와 이전 화면을 상세에 전달한다', async () => {
+    const user = userEvent.setup()
+    mockedGetCandidates
+      .mockResolvedValueOnce(pageOf([]))
+      .mockResolvedValueOnce(pageOf([excludedCandidate]))
+    renderPage('/search-cards/12/candidates', '/search-cards/12')
+
+    expect(await screen.findByText('아직 표시할 후보가 없어요.')).toBeInTheDocument()
+    const filter = screen.getByRole('switch', { name: '제외한 후보 포함' })
+    expect(filter).not.toBeChecked()
+    await user.click(filter)
+
+    const excluded = await screen.findByRole('link', { name: /제외했던 지갑/ })
+    expect(filter).toBeChecked()
+    expect(mockedGetCandidates).toHaveBeenLastCalledWith(12, 0, true)
+    expect(screen.getByTestId('route')).toHaveTextContent(
+      'REPLACE /search-cards/12/candidates?includeExcluded=true',
+    )
+    expect(screen.getByRole('link', { name: '이전 화면' })).toHaveAttribute(
+      'href',
+      '/search-cards/12',
+    )
+    expect(excluded).toHaveTextContent('제외한 후보')
+    expect(excluded).not.toHaveTextContent('추천')
+    expect(screen.queryByLabelText('새 후보')).not.toBeInTheDocument()
+    expect(excluded).toHaveTextContent('보관기관 정보 없음')
+    expect(excluded).toHaveTextContent('물품 분류가 같아요.')
+    expect(excluded).toHaveTextContent('근거 충족도 50%')
+    await user.click(excluded)
+    expect(screen.getByTestId('route')).toHaveTextContent(
+      'PUSH /candidates/303 /search-cards/12/candidates?includeExcluded=true /search-cards/12',
+    )
+  })
+
+  it('포함 상태의 페이지를 적합도 순으로 함께 표시하고 기본 목록과 캐시를 구분한다', async () => {
+    const user = userEvent.setup()
+    const client = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity } } })
+    const visible = Array.from({ length: 5 }, (_, index): CandidateSummary => ({
+      ...excludedCandidate,
+      candidateId: 400 + index,
+      rank: index + 1,
+      itemName: `추천 지갑 ${index + 1}`,
+      totalScore: 85 - index,
+      feedback: null,
+      evidenceCoverage: 0,
+    }))
+    const all = [excludedCandidate, ...visible]
+    mockedGetCandidates.mockImplementation(async (_, page, includeExcluded) =>
+      pageOf(includeExcluded ? all : visible, page),
+    )
+    renderPage('/search-cards/12/candidates?includeExcluded=true', '/search-cards', client)
+
+    await user.click(await screen.findByRole('button', { name: '후보 더 보기' }))
+    expect(await screen.findByText('추천 지갑 5')).toBeInTheDocument()
+    expect(screen.getByText('추천 1위').closest('a')).toHaveTextContent('추천 지갑 1')
+    expect(screen.getByText('추천 1위').closest('a')).toHaveTextContent('근거 충족도 0%')
+    expect(screen.getAllByLabelText('새 후보')).toHaveLength(5)
+    expect(screen.getAllByRole('heading', { level: 2 })[0]).toHaveTextContent('제외했던 지갑')
+    const filter = screen.getByRole('switch', { name: '제외한 후보 포함' })
+    expect(filter).toBeChecked()
+    await user.click(filter)
+    expect(await screen.findByText('발견한 후보 5개')).toBeInTheDocument()
+    expect(screen.queryByText('제외했던 지갑')).not.toBeInTheDocument()
+    expect(screen.getByTestId('route')).toHaveTextContent(
+      'REPLACE /search-cards/12/candidates /search-cards',
+    )
+    expect(client.getQueryData(['candidates', 12])).toBeDefined()
+    expect(client.getQueryData(['candidates', 12, { includeExcluded: true }])).toBeDefined()
+    expect(mockedGetCandidates.mock.calls).toEqual([
+      [12, 0, true],
+      [12, 1, true],
+      [12, 0, false],
+    ])
   })
 
   it.each([0, 2000])(
@@ -182,6 +280,17 @@ describe('CandidateListPage', () => {
   })
 })
 
+function RouteState() {
+  const { pathname, search, state } = useLocation()
+  const action = useNavigationType()
+  return (
+    <div data-testid="route">
+      {action} {pathname}
+      {search} {state?.from} {state?.listBackTo}
+    </div>
+  )
+}
+
 function renderPage(path: string, from?: string, client?: QueryClient) {
   const queryClient =
     client ??
@@ -190,9 +299,11 @@ function renderPage(path: string, from?: string, client?: QueryClient) {
     })
   render(
     <QueryClientProvider client={queryClient}>
-      <MemoryRouter initialEntries={[{ pathname: path, state: { from } }]}>
+      <MemoryRouter initialEntries={[{ ...parsePath(path), state: { from } }]}>
+        <RouteState />
         <Routes>
           <Route path="/search-cards/:searchCardId/candidates" element={<CandidateListPage />} />
+          <Route path="/candidates/:candidateId" element={null} />
         </Routes>
       </MemoryRouter>
     </QueryClientProvider>,

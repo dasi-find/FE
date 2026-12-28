@@ -1,15 +1,20 @@
 import { useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query'
-import { ArrowUpRight, Check, LoaderCircle } from 'lucide-react'
+import { ArrowUpRight, Check, LoaderCircle, Undo2 } from 'lucide-react'
 import { useEffect, type ReactNode } from 'react'
 import { useLocation, useParams } from 'react-router-dom'
 
+import { ApiError } from '../api/apiError'
+import { getCurrentUser } from '../features/auth/model/authSessionStore'
 import {
+  clearCandidateFeedback,
   getCandidateDetail,
   markCandidateViewed,
   submitCandidateFeedback,
-  type CandidateDetail,
+  type CandidateFeedback,
   type CandidateFeedbackValue,
 } from '../features/candidate/api/candidateApi'
+import { updateFeedbackCache } from '../features/candidate/api/candidateCache'
+import { CandidateEvidencePanel } from '../features/candidate/components/CandidateEvidencePanel'
 import {
   CandidateHeader,
   CandidateImage,
@@ -32,7 +37,7 @@ const feedbackOptions: Array<{
   {
     value: 'NOT_MINE',
     label: '제 물건이 아니에요',
-    description: '목록에서 제외하고 이 후보의 알림을 꺼요.',
+    description: '목록에서 제외해요. 복원해도 이 후보는 다시 알리지 않아요.',
   },
 ]
 
@@ -47,31 +52,44 @@ export function CandidateDetailPage() {
     queryFn: () => getCandidateDetail(parsedCandidateId),
     enabled: isValidId,
   })
-  const candidate = candidateQuery.data
-  const searchCardId = candidate?.searchCardId
+  const { data, error } = candidateQuery
+  const unavailable = error instanceof ApiError && (error.status === 403 || error.status === 404)
+  const candidate = unavailable ? undefined : data
+  const searchCardId = data?.searchCardId
   const from = state?.from
   const backTo =
     from === '/notifications' ||
     from === '/home' ||
-    (typeof from === 'string' && /^\/search-cards\/\d+\/candidates$/.test(from))
+    (typeof from === 'string' &&
+      /^\/search-cards\/\d+\/candidates(?:\?includeExcluded=true)?$/.test(from))
       ? from
       : searchCardId
         ? `/search-cards/${searchCardId}/candidates`
         : '/home'
 
+  const userId = getCurrentUser()?.id
   const feedbackMutation = useMutation({
-    mutationFn: (feedback: CandidateFeedbackValue) =>
-      submitCandidateFeedback(parsedCandidateId, feedback),
-    onSuccess: async (result) => {
-      queryClient.setQueryData<CandidateDetail>(['candidate', parsedCandidateId], (current) =>
-        current
-          ? { ...current, feedback: result.feedback, isExcluded: result.isExcluded }
-          : current,
-      )
-      if (!searchCardId) return
-      await refreshCandidateSummaries(queryClient, searchCardId)
+    mutationFn: ({ feedback }: { feedback: CandidateFeedback; wasExcluded: boolean }) =>
+      feedback === null
+        ? clearCandidateFeedback(parsedCandidateId)
+        : submitCandidateFeedback(parsedCandidateId, feedback),
+    onSuccess: async (result, { wasExcluded }) => {
+      if (!searchCardId || getCurrentUser()?.id !== userId) return
+      // Discard pending reads from before the write, including the filtered list.
+      await Promise.all([
+        queryClient.cancelQueries({ queryKey: ['candidate', result.candidateId] }),
+        queryClient.cancelQueries({ queryKey: ['candidates', searchCardId] }),
+      ])
+      if (getCurrentUser()?.id !== userId) return
+      await Promise.all([
+        refreshCandidateSummaries(queryClient, searchCardId),
+        updateFeedbackCache(queryClient, searchCardId, result, wasExcluded),
+      ])
     },
   })
+  const clearing = feedbackMutation.variables?.feedback === null
+  const restored =
+    feedbackMutation.variables?.wasExcluded && feedbackMutation.data?.isExcluded === false
 
   useEffect(() => {
     if (!searchCardId) return
@@ -98,7 +116,7 @@ export function CandidateDetailPage() {
               aria-busy="true"
             />
           )}
-          {candidateQuery.isError && (
+          {candidateQuery.isError && !candidate && (
             <CandidateState
               title="후보 정보를 불러오지 못했어요."
               description={getErrorMessage(candidateQuery.error)}
@@ -127,6 +145,19 @@ export function CandidateDetailPage() {
                 <CandidateScore score={candidate.totalScore} />
               </div>
               <CandidateScoreNotice />
+              {candidateQuery.isRefetchError && (
+                <div className="candidate-refresh-error" role="alert">
+                  최신 후보 정보를 불러오지 못했어요.
+                  <button
+                    type="button"
+                    onClick={() => candidateQuery.refetch()}
+                    disabled={candidateQuery.isFetching}
+                  >
+                    다시 시도
+                  </button>
+                </div>
+              )}
+              <CandidateEvidencePanel candidate={candidate} />
 
               <DetailSection title="습득물 정보">
                 <dl className="candidate-info-grid">
@@ -160,24 +191,6 @@ export function CandidateDetailPage() {
                 </a>
               </DetailSection>
 
-              {candidate.reasons.length > 0 && (
-                <DetailSection title="추천 근거">
-                  <ol className="candidate-reason-list">
-                    {candidate.reasons.map((reason, index) => (
-                      <li key={`${reason}-${index}`}>{reason}</li>
-                    ))}
-                  </ol>
-                </DetailSection>
-              )}
-
-              <DetailSection title="항목별 비교 점수">
-                <div className="candidate-score-list">
-                  {getScoreRows(candidate.scores).map(([label, score]) => (
-                    <ScoreBar key={label} label={label} score={score} />
-                  ))}
-                </div>
-              </DetailSection>
-
               <DetailSection title="이 후보는 어떤가요?">
                 <div className="candidate-feedback-options">
                   {feedbackOptions.map((option) => (
@@ -185,12 +198,17 @@ export function CandidateDetailPage() {
                       type="button"
                       key={option.value}
                       aria-pressed={candidate.feedback === option.value}
-                      disabled={feedbackMutation.isPending}
-                      onClick={() => feedbackMutation.mutate(option.value)}
+                      disabled={feedbackMutation.isPending || candidate.feedback === option.value}
+                      onClick={() =>
+                        feedbackMutation.mutate({
+                          feedback: option.value,
+                          wasExcluded: candidate.isExcluded,
+                        })
+                      }
                     >
                       <span aria-hidden="true">
                         {feedbackMutation.isPending &&
-                        feedbackMutation.variables === option.value ? (
+                        feedbackMutation.variables?.feedback === option.value ? (
                           <LoaderCircle size={20} />
                         ) : (
                           candidate.feedback === option.value && <Check size={16} strokeWidth={3} />
@@ -201,19 +219,45 @@ export function CandidateDetailPage() {
                     </button>
                   ))}
                 </div>
+                {candidate.feedback !== null && (
+                  <button
+                    className="candidate-feedback-clear"
+                    type="button"
+                    disabled={feedbackMutation.isPending}
+                    onClick={() =>
+                      feedbackMutation.mutate({ feedback: null, wasExcluded: candidate.isExcluded })
+                    }
+                  >
+                    <Undo2 size={17} aria-hidden="true" />
+                    {candidate.isExcluded ? '제외 취소' : '피드백 취소'}
+                  </button>
+                )}
                 {feedbackMutation.isPending && (
                   <p className="candidate-feedback-message" role="status">
-                    피드백을 저장하고 있어요…
+                    {clearing ? '피드백을 취소하고 있어요…' : '피드백을 저장하고 있어요…'}
                   </p>
                 )}
                 {feedbackMutation.isError && (
                   <p className="candidate-feedback-message is-error" role="alert">
-                    피드백을 저장하지 못했어요. 다시 선택해 주세요.
+                    {clearing
+                      ? '피드백을 취소하지 못했어요. 다시 시도해 주세요.'
+                      : '피드백을 저장하지 못했어요. 다시 선택해 주세요.'}
                   </p>
                 )}
                 {feedbackMutation.isSuccess && (
                   <p className="candidate-feedback-message" role="status">
-                    피드백을 저장했어요.
+                    {restored ? (
+                      <>
+                        {candidate.rank == null
+                          ? '제외를 취소했어요.'
+                          : '후보 목록에 다시 표시해요.'}{' '}
+                        이 후보의 알림은 계속 꺼져 있어요.
+                      </>
+                    ) : clearing ? (
+                      '피드백을 취소했어요.'
+                    ) : (
+                      '피드백을 저장했어요.'
+                    )}
                   </p>
                 )}
               </DetailSection>
@@ -248,37 +292,6 @@ function InfoRow({ label, value }: { label: string; value: string }) {
     <div>
       <dt>{label}</dt>
       <dd>{value}</dd>
-    </div>
-  )
-}
-
-function getScoreRows(scores: CandidateDetail['scores']): [string, number | null][] {
-  if ('dateScore' in scores) {
-    const points = (value: number | null) => (value == null ? null : value * 100)
-    return [
-      ['이미지', points(scores.imageScore)],
-      ['특징 설명', points(scores.textScore)],
-      ['이미지와 설명', points(scores.imageTextScore)],
-      ['색상·속성', points(scores.attributeScore)],
-      ['분실·습득 시점', points(scores.dateScore)],
-      ['위치', points(scores.locationScore)],
-    ]
-  }
-  return [
-    ['이미지', scores.imageScore],
-    ['특징 설명', scores.textScore],
-    ['색상·속성', scores.attributeScore],
-    ['분실·습득 시점', scores.timeScore],
-    ['보관기관 근접도', scores.stationProximityScore],
-  ]
-}
-
-function ScoreBar({ label, score }: { label: string; score: number | null }) {
-  return (
-    <div className="candidate-score-bar">
-      <span>{label}</span>
-      <strong>{score == null ? '정보 없음' : `${Math.round(score)}점`}</strong>
-      {score != null && <progress aria-hidden="true" max={100} value={score} />}
     </div>
   )
 }

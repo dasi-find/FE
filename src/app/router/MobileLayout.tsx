@@ -10,7 +10,7 @@ function scrollContainer(screen: HTMLElement) {
 }
 
 export function MobileLayout() {
-  const { pathname, key } = useLocation()
+  const { pathname, search, key } = useLocation()
   const action = useNavigationType()
   const navigate = useNavigate()
   const previous = useRef({ pathname, index: currentIndex() })
@@ -36,7 +36,7 @@ export function MobileLayout() {
     const screen = document.querySelector<HTMLElement>('main > section')
     const saved = history.get(index)
     const top = saved?.key === key ? saved.top : 0
-    history.set(index, { key, path: pathname, top })
+    history.set(index, { key, path: pathname + search, top })
     if (top && screen) scrollContainer(screen).scrollTop = top
     if (screen && motion !== 'none') {
       if (motion !== 'tab') {
@@ -68,11 +68,15 @@ export function MobileLayout() {
     const remember = (event: Event) => {
       const currentScreen = screen ?? document.querySelector<HTMLElement>('main > section')
       if (currentScreen && event.target === scrollContainer(currentScreen))
-        history.set(index, { key, path: pathname, top: (event.target as HTMLElement).scrollTop })
+        history.set(index, {
+          key,
+          path: pathname + search,
+          top: (event.target as HTMLElement).scrollTop,
+        })
     }
     document.addEventListener('scroll', remember, true)
     return () => document.removeEventListener('scroll', remember, true)
-  }, [pathname, action, key])
+  }, [pathname, search, action, key])
 
   return <Outlet context={pop} />
 }

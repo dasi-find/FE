@@ -3,18 +3,29 @@ import type { ApiResponse, PageResult } from '../../../api/types'
 
 export type CandidateFeedback = 'VERY_SIMILAR' | 'UNSURE' | 'NOT_MINE' | null
 
-export type CandidateSummary = {
+type CandidateAssessment = {
+  evidenceCoverage?: number
+  scorePolicyVersion?: string
+  reasons: string[]
+}
+
+export type CandidateEvidence = {
+  type: 'MATCH' | 'CONFLICT' | 'MISSING'
+  element: 'IMAGE' | 'TEXT' | 'IMAGE_TEXT' | 'ATTRIBUTE' | 'DATE' | 'LOCATION'
+  message: string
+}
+
+export type CandidateSummary = CandidateAssessment & {
   candidateId: number
-  rank: number
+  rank: number | null
   itemName: string
   color: string | null
   foundDate: string | null
-  storagePlace: string
+  storagePlace: string | null
   imageUrl: string | null
   totalScore: number
   isNew: boolean
   feedback: CandidateFeedback
-  reasons: string[]
 }
 
 // Current responses contain 0–1 component scores. Legacy responses use points out of 100.
@@ -34,7 +45,7 @@ type CandidateScores = {
     }
 )
 
-export type CandidateDetail = {
+export type CandidateDetail = CandidateAssessment & {
   candidateId: number
   searchCardId: number
   totalScore: number | null
@@ -45,16 +56,16 @@ export type CandidateDetail = {
     foundPlace?: string | null
     description?: string | null
     itemName: string
-    category: string
+    category: string | null
     color: string | null
     foundDate: string | null
-    storagePlace: string
+    storagePlace: string | null
     policeManagementNo: string
     imageUrl: string | null
     originalUrl: string | null
   }
   scores: CandidateScores
-  reasons: string[]
+  evidenceDetails?: CandidateEvidence[]
 }
 
 export type CandidateViewResult = {
@@ -66,15 +77,15 @@ export type CandidateFeedbackValue = Exclude<CandidateFeedback, null>
 
 export type CandidateFeedbackResult = {
   candidateId: number
-  feedback: CandidateFeedbackValue
+  feedback: CandidateFeedback
   isExcluded: boolean
   updatedAt?: string
 }
 
-export async function getCandidates(searchCardId: number, page = 0) {
+export async function getCandidates(searchCardId: number, page = 0, includeExcluded = false) {
   const { data } = await httpClient.get<ApiResponse<PageResult<CandidateSummary>>>(
     `/v1/search-cards/${searchCardId}/candidates`,
-    { params: { includeExcluded: false, page, size: 5 } },
+    { params: { includeExcluded, page, size: 5 } },
   )
   return data.result
 }
@@ -101,6 +112,13 @@ export async function submitCandidateFeedback(
   const { data } = await httpClient.put<ApiResponse<CandidateFeedbackResult>>(
     `/v1/candidates/${candidateId}/feedback`,
     { feedback },
+  )
+  return data.result
+}
+
+export async function clearCandidateFeedback(candidateId: number) {
+  const { data } = await httpClient.delete<ApiResponse<CandidateFeedbackResult>>(
+    `/v1/candidates/${candidateId}/feedback`,
   )
   return data.result
 }

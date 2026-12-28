@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { httpClient } from '../../../api/httpClient'
 import {
+  clearCandidateFeedback,
   getCandidateDetail,
   getCandidates,
   markCandidateViewed,
@@ -9,7 +10,7 @@ import {
 } from './candidateApi'
 
 vi.mock('../../../api/httpClient', () => ({
-  httpClient: { get: vi.fn(), put: vi.fn(), post: vi.fn() },
+  httpClient: { get: vi.fn(), delete: vi.fn(), put: vi.fn(), post: vi.fn() },
 }))
 
 const mockedGet = vi.mocked(httpClient.get)
@@ -19,6 +20,7 @@ const mockedPost = vi.mocked(httpClient.post)
 describe('candidateApi', () => {
   beforeEach(() => {
     mockedGet.mockReset()
+    vi.mocked(httpClient.delete).mockReset()
     mockedPut.mockReset()
     mockedPost.mockReset()
   })
@@ -51,6 +53,25 @@ describe('candidateApi', () => {
     expect(mockedGet).toHaveBeenLastCalledWith('/v1/search-cards/12/candidates', {
       params: { includeExcluded: false, page: 1, size: 5 },
     })
+  })
+
+  it('제외한 후보를 포함해도 서버 순서대로 요청한 페이지만 조회한다', async () => {
+    const content = [{ ...candidate(302, 76), rank: null, feedback: 'NOT_MINE' }]
+    const result = { content, page: 1, size: 5, totalElements: 6, hasNext: false }
+    mockedGet.mockResolvedValueOnce({ data: { result } })
+
+    await expect(getCandidates(12, 1, true)).resolves.toEqual(result)
+    expect(mockedGet).toHaveBeenCalledWith('/v1/search-cards/12/candidates', {
+      params: { includeExcluded: true, page: 1, size: 5 },
+    })
+  })
+
+  it('후보 피드백을 본문 없이 삭제하고 빈 선택과 복원 여부를 반환한다', async () => {
+    const result = { candidateId: 301, feedback: null, isExcluded: false }
+    vi.mocked(httpClient.delete).mockResolvedValueOnce({ data: { result } })
+    await expect(clearCandidateFeedback(301)).resolves.toEqual(result)
+    expect(httpClient.delete).toHaveBeenCalledWith('/v1/candidates/301/feedback')
+    expect(mockedPut).not.toHaveBeenCalled()
   })
 
   it('후보 상세를 조회하고 읽음 처리한다', async () => {

@@ -67,8 +67,8 @@ export function CandidateScoreNotice() {
   return (
     <p className="candidate-score-notice">
       <Info size={16} aria-hidden="true" />
-      적합도는 내 수색카드와 경찰 습득물이 얼마나 비슷한지 나타내요. 이 점수만으로 소유권을 확인할
-      수는 없어요.
+      적합도는 수색카드와 습득물이 얼마나 비슷한지 보여주는 참고 점수예요. 소유권은 보관기관에서
+      최종 확인해요.
     </p>
   )
 }
