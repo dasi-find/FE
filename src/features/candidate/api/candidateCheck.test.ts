@@ -1,4 +1,4 @@
-import { QueryClient } from '@tanstack/react-query'
+import { QueryClient, QueryObserver } from '@tanstack/react-query'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { ApiError } from '../../../api/apiError'
@@ -42,6 +42,53 @@ describe('등록 직후 후보 확인', () => {
     await vi.advanceTimersByTimeAsync(90_000)
     expect(getCard).toHaveBeenCalledTimes(2)
     expect(client.getQueryData(['search-card', 12])).toMatchObject({ candidateCount: 1 })
+  })
+
+  it('후보가 생기면 열린 알림 목록의 이전 요청을 대체하고 미확인 개수도 갱신한다', async () => {
+    const list = ['notifications', 'ALL', 0]
+    const unread = ['notifications', 'unread-count']
+    const filtered = ['notifications', 'UNREAD', 0]
+    let previous!: (ids: number[]) => void
+    const getList = vi
+      .fn<() => Promise<number[]>>()
+      .mockReturnValueOnce(new Promise((resolve) => (previous = resolve)))
+      .mockResolvedValue([301])
+    client.setQueryData(unread, { unreadCount: 0 })
+    client.setQueryData(filtered, [])
+    const closeList = new QueryObserver(client, { queryKey: list, queryFn: getList }).subscribe(
+      () => {},
+    )
+    const closeCount = new QueryObserver(client, {
+      queryKey: unread,
+      queryFn: async () => ({ unreadCount: 1 }),
+    }).subscribe(() => {})
+    try {
+      getCard.mockResolvedValueOnce({ ...active, candidateCount: 1 })
+      startCandidateCheck(client, 12)
+      await vi.advanceTimersByTimeAsync(1000)
+      previous([])
+      await vi.advanceTimersByTimeAsync(0)
+      expect(client.getQueryData(list)).toEqual([301])
+      expect(client.getQueryData(unread)).toEqual({ unreadCount: 1 })
+      expect(client.getQueryState(filtered)?.isInvalidated).toBe(true)
+    } finally {
+      closeList()
+      closeCount()
+    }
+  })
+
+  it('로그아웃 전 요청이 늦게 도착해도 새 세션의 알림을 갱신하지 않는다', async () => {
+    let respond!: (card: SearchCardDetail) => void
+    getCard.mockReturnValueOnce(new Promise((resolve) => (respond = resolve)))
+    startCandidateCheck(client, 12)
+    await vi.advanceTimersByTimeAsync(1000)
+    client.clear()
+    const unread = ['notifications', 'unread-count']
+    client.setQueryData(unread, { unreadCount: 0 })
+    respond({ ...active, candidateCount: 1 })
+    await vi.advanceTimersByTimeAsync(90_000)
+    expect(client.getQueryState(unread)?.isInvalidated).toBe(false)
+    expect(getCard).toHaveBeenCalledOnce()
   })
 
   it('권한이 없거나 삭제된 카드의 응답을 받으면 다시 요청하지 않는다', async () => {

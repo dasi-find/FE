@@ -55,7 +55,12 @@ export function startCandidateCheck(client: QueryClient, id: number) {
         if (card.status !== 'ACTIVE' || (card.candidateCount ?? 0) > 0) {
           // An uncached first request is otherwise reused by invalidateQueries.
           // Discard any pre-match responses, including on screens entered while waiting.
-          const summaries = [['candidates', id], ['search-cards'], ['home-summary']]
+          const summaries = [
+            ['candidates', id],
+            ['search-cards'],
+            ['home-summary'],
+            ['notifications'],
+          ]
           await Promise.all(summaries.map((queryKey) => client.cancelQueries({ queryKey })))
           if (!current()) return
           for (const queryKey of summaries) void client.invalidateQueries({ queryKey })
