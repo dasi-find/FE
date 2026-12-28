@@ -1,0 +1,63 @@
+.candidate-list-heading.candidate-filter-bar {
+  min-height: 50px;
+  align-items: center;
+}
+
+.candidate-filter {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  margin-left: auto;
+  font-size: 14px;
+  font-weight: 550;
+  cursor: pointer;
+}
+
+.candidate-filter input {
+  appearance: none;
+  flex: none;
+  width: 42px;
+  height: 26px;
+  margin: 0;
+  padding: 2px;
+  border: none;
+  border-radius: 13px;
+  background: #d7d8de;
+  transition: background-color 180ms var(--ease);
+  cursor: pointer;
+}
+
+.candidate-filter input::before {
+  content: '';
+  display: block;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background: white;
+  box-shadow: 0 1px 4px rgb(0 0 0 / 20%);
+  transition: transform 200ms var(--ease);
+}
+
+.candidate-filter input:checked {
+  background: var(--blue);
+}
+
+.candidate-filter input:checked::before {
+  transform: translateX(16px);
+}
+
+.candidate-list-evidence {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  color: var(--secondary);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+
+.candidate-list-evidence span {
+  margin-left: auto;
+}

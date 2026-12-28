@@ -1,5 +1,5 @@
 import { useInfiniteQuery } from '@tanstack/react-query'
-import { Link, useLocation, useParams } from 'react-router-dom'
+import { Link, useLocation, useParams, useSearchParams } from 'react-router-dom'
 
 import {
   getCandidates,
@@ -15,11 +15,12 @@ import {
   CandidateScoreNotice,
   CandidateState,
 } from '../features/candidate/components/CandidatePresentation'
+import '../styles/candidate-filter.css'
 
 const feedbackLabels: Record<CandidateFeedbackValue, string> = {
   VERY_SIMILAR: '많이 비슷함',
   UNSURE: '확인 필요',
-  NOT_MINE: '내 물건 아님',
+  NOT_MINE: '제외한 후보',
 }
 
 export function CandidateListPage() {
@@ -28,14 +29,25 @@ export function CandidateListPage() {
   const isValidId = Number.isSafeInteger(parsedSearchCardId) && parsedSearchCardId > 0
   const checking = useCheckingCandidates(parsedSearchCardId)
   const { state } = useLocation()
+  const [searchParams, setSearchParams] = useSearchParams()
+  const includeExcluded = searchParams.get('includeExcluded') === 'true'
+  function changeFilter(checked: boolean) {
+    const next = new URLSearchParams(searchParams)
+    if (checked) next.set('includeExcluded', 'true')
+    else next.delete('includeExcluded')
+    setSearchParams(next, { replace: true, state })
+  }
+
   const cardPath = `/search-cards/${parsedSearchCardId}`
   const backTo =
     state?.from === '/search-cards' || (isValidId && state?.from === cardPath)
       ? state.from
       : '/home'
   const candidateQuery = useInfiniteQuery({
-    queryKey: ['candidates', parsedSearchCardId],
-    queryFn: ({ pageParam }) => getCandidates(parsedSearchCardId, pageParam),
+    queryKey: includeExcluded
+      ? ['candidates', parsedSearchCardId, { includeExcluded: true }]
+      : ['candidates', parsedSearchCardId],
+    queryFn: ({ pageParam }) => getCandidates(parsedSearchCardId, pageParam, includeExcluded),
     initialPageParam: 0,
     getNextPageParam: (lastPage) => (lastPage.hasNext ? lastPage.page + 1 : undefined),
     enabled: isValidId,
@@ -47,6 +59,25 @@ export function CandidateListPage() {
       <section className="candidate-screen">
         <CandidateHeader backTo={backTo} title="후보 목록" />
         <div className="candidate-page-content">
+          {isValidId && (
+            <div className="candidate-list-heading candidate-filter-bar">
+              {candidates && candidates.length > 0 && (
+                <div>
+                  <h1>발견한 후보 {candidateQuery.data?.pages[0].totalElements}개</h1>
+                  <span>적합도 높은 순</span>
+                </div>
+              )}
+              <label className="candidate-filter">
+                제외한 후보 포함
+                <input
+                  type="checkbox"
+                  role="switch"
+                  checked={includeExcluded}
+                  onChange={(event) => changeFilter(event.target.checked)}
+                />
+              </label>
+            </div>
+          )}
           {!isValidId && (
             <CandidateState title="잘못된 수색카드예요." description="홈에서 다시 선택해 주세요." />
           )}
@@ -80,45 +111,45 @@ export function CandidateListPage() {
               description={
                 checking || candidateQuery.isFetching
                   ? '추천 후보가 생기면 이 목록에 자동으로 표시돼요.'
-                  : '새로운 후보가 등록되면 이 목록에서 확인할 수 있어요.'
+                  : includeExcluded
+                    ? '추천 후보와 제외한 후보가 모두 없어요.'
+                    : '제외한 후보가 있다면 위의 스위치를 켜서 확인해 보세요.'
               }
             />
           )}
-          {candidates && candidates.length > 0 && (
-            <>
-              <div className="candidate-list-heading">
-                <h1>발견한 후보 {candidateQuery.data?.pages[0].totalElements}개</h1>
-                <span>적합도 높은 순</span>
-              </div>
-              <ol className="candidate-list" aria-label="후보 목록">
-                {candidates.map((candidate) => (
-                  <li key={candidate.candidateId}>
-                    <CandidateRow candidate={candidate} listBackTo={backTo} />
-                  </li>
-                ))}
-              </ol>
-              {candidateQuery.isFetchNextPageError && (
-                <p className="candidate-more-error" role="alert">
-                  다음 후보를 불러오지 못했어요.
-                </p>
-              )}
-              {candidateQuery.hasNextPage && (
-                <button
-                  className="candidate-more"
-                  type="button"
-                  disabled={candidateQuery.isFetching}
-                  onClick={() => candidateQuery.fetchNextPage()}
-                >
-                  {candidateQuery.isFetchingNextPage
-                    ? '불러오는 중…'
-                    : candidateQuery.isFetchNextPageError
-                      ? '다시 시도'
-                      : '후보 더 보기'}
-                </button>
-              )}
-              <CandidateScoreNotice />
-            </>
-          )}
+          {candidates &&
+            candidates.length > 0 &&
+            (!candidateQuery.isError || candidateQuery.isFetchNextPageError) && (
+              <>
+                <ol className="candidate-list" aria-label="후보 목록">
+                  {candidates.map((candidate) => (
+                    <li key={candidate.candidateId}>
+                      <CandidateRow candidate={candidate} listBackTo={backTo} />
+                    </li>
+                  ))}
+                </ol>
+                {candidateQuery.isFetchNextPageError && (
+                  <p className="candidate-more-error" role="alert">
+                    다음 후보를 불러오지 못했어요.
+                  </p>
+                )}
+                {candidateQuery.hasNextPage && (
+                  <button
+                    className="candidate-more"
+                    type="button"
+                    disabled={candidateQuery.isFetching}
+                    onClick={() => candidateQuery.fetchNextPage()}
+                  >
+                    {candidateQuery.isFetchingNextPage
+                      ? '불러오는 중…'
+                      : candidateQuery.isFetchNextPageError
+                        ? '다시 시도'
+                        : '후보 더 보기'}
+                  </button>
+                )}
+                <CandidateScoreNotice />
+              </>
+            )}
         </div>
       </section>
     </main>
@@ -132,17 +163,18 @@ function CandidateRow({
   candidate: CandidateSummary
   listBackTo: string
 }) {
-  const { pathname } = useLocation()
+  const { pathname, search } = useLocation()
+  const excluded = candidate.feedback === 'NOT_MINE'
   return (
     <Link
       className="candidate-list-card"
       to={`/candidates/${candidate.candidateId}`}
-      state={{ from: pathname, listBackTo }}
+      state={{ from: pathname + search, listBackTo }}
       viewTransition
     >
       <div className="candidate-list-thumbnail">
         <CandidateImage imageUrl={candidate.imageUrl} itemName={candidate.itemName} />
-        {candidate.isNew && (
+        {!excluded && candidate.isNew && (
           <span className="candidate-new-badge" aria-label="새 후보">
             !
           </span>
@@ -150,8 +182,12 @@ function CandidateRow({
       </div>
       <div className="candidate-list-copy">
         <div className="candidate-rank">
-          <span>추천 {candidate.rank}위</span>
-          {candidate.feedback && <span>{feedbackLabels[candidate.feedback]}</span>}
+          {!excluded && candidate.rank != null && <span>추천 {candidate.rank}위</span>}
+          {candidate.feedback && (
+            <span className={excluded ? 'candidate-excluded-badge' : undefined}>
+              {feedbackLabels[candidate.feedback]}
+            </span>
+          )}
         </div>
         <h2>{candidate.itemName}</h2>
         <p>{candidate.storagePlace || '보관기관 정보 없음'}</p>
@@ -162,7 +198,14 @@ function CandidateRow({
         )}
       </div>
       <CandidateScore score={candidate.totalScore} />
-      {candidate.reasons[0] && <p className="candidate-list-reason">{candidate.reasons[0]}</p>}
+      {(candidate.reasons[0] || candidate.evidenceCoverage != null) && (
+        <div className="candidate-list-evidence">
+          {candidate.reasons[0] && <p className="candidate-list-reason">{candidate.reasons[0]}</p>}
+          {candidate.evidenceCoverage != null && (
+            <span>근거 충족도 {Math.round(candidate.evidenceCoverage * 100)}%</span>
+          )}
+        </div>
+      )}
     </Link>
   )
 }
