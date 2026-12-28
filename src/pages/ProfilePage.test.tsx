@@ -57,6 +57,7 @@ describe('ProfilePage', () => {
     const nameInput = await screen.findByRole('textbox', { name: '이름' })
     expect(nameInput).toHaveValue('민준')
     expect(nameInput).toHaveAttribute('placeholder', '실명 또는 닉네임')
+    expect(screen.getByRole('link', { name: '서비스 이용 안내' })).toHaveAttribute('href', '/guide')
     expect(screen.getByRole('link', { name: '내 정보' })).toHaveAttribute('aria-current', 'page')
     expect(screen.getByDisplayValue('hello@example.com')).toHaveAttribute('readonly')
     await user.clear(nameInput)

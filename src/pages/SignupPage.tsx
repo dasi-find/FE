@@ -50,7 +50,7 @@ export function SignupPage() {
       passwordConfirm: '',
       terms: false,
       privacy: false,
-      emailNotification: true,
+      emailNotification: false,
     },
   })
   const isVerified = Boolean(verification?.verificationToken)

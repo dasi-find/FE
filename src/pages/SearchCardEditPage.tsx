@@ -1,19 +1,24 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { ChevronLeft, CircleAlert } from 'lucide-react'
-import { useState, type FormEvent } from 'react'
+import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { Link, useLocation, useParams } from 'react-router-dom'
 
+import { ApiError } from '../api/apiError'
 import { useBack } from '../app/router/useBack'
 import { BackLink } from '../app/router/BackLink'
+import { getCurrentUser } from '../features/auth/model/authSessionStore'
 import { removeSearchCardCandidates } from '../features/candidate/api/candidateCache'
 import { startCandidateCheck, stopCandidateCheck } from '../features/candidate/api/candidateCheck'
 import {
+  deleteSearchCardImage,
   getSearchCard,
+  uploadSearchCardImage,
   requestSearchCardAnalysis,
   updateSearchCard,
   type SearchCardDetail,
   type UpdateSearchCardRequest,
 } from '../features/searchCard/api/searchCardApi'
+import { EditPhotos, type EditPhoto } from '../features/searchCard/components/EditPhotos'
 import {
   BasicFields,
   DateTimeFields,
@@ -38,7 +43,9 @@ import {
 } from '../features/searchCard/model/searchCardSchemas'
 
 type FieldErrors = Record<string, string>
-type EditValues = Omit<UpdateSearchCardRequest, 'analysisId'>
+type EditValues = Omit<UpdateSearchCardRequest, 'analysisId' | 'imageIds'>
+
+class UnconfirmedPhotoChange extends Error {}
 
 export function SearchCardEditPage() {
   const { searchCardId } = useParams()
@@ -119,24 +126,100 @@ function SearchCardEditForm({ searchCard }: { searchCard: SearchCardDetail }) {
   const [draft, setDraft] = useState<SearchCardDraft>(() => toDraft(searchCard))
   const [material, setMaterial] = useState(searchCard.material ?? '')
   const [errors, setErrors] = useState<FieldErrors>({})
+  const [initialPhotos] = useState(() => searchCard.images ?? [])
+  const [photos, setPhotos] = useState<EditPhoto[]>(initialPhotos)
+  const photosChanged =
+    photos.length !== initialPhotos.length ||
+    photos.some((photo, index) => !('id' in photo) || photo.id !== initialPhotos[index]?.id)
+  const active = useRef(false)
+  const userId = getCurrentUser()?.id
+
+  useEffect(() => {
+    active.current = true
+    return () => {
+      active.current = false
+    }
+  }, [])
+
   const updateMutation = useMutation({
     mutationFn: async ({ material, ...fields }: EditValues) => {
-      const { analysisId } = await requestSearchCardAnalysis({
-        ...fields,
-        imageIds: searchCard.images?.map(({ id }) => id) ?? [],
-      })
-      return updateSearchCard(searchCard.id, { ...fields, material, analysisId })
+      const pending: number[] = []
+      let saving = false
+      const checkActive = () => {
+        if (!active.current || getCurrentUser()?.id !== userId)
+          throw new Error('수정을 취소했어요.')
+      }
+      try {
+        checkActive()
+        const results = await Promise.allSettled(
+          photos.map(async (photo) => {
+            if ('id' in photo) return photo.id
+            const { imageId } = await uploadSearchCardImage(photo.file, photo.imageType)
+            pending.push(imageId)
+            return imageId
+          }),
+        )
+        const imageIds = results.map((result) => {
+          if (result.status === 'rejected') throw result.reason
+          return result.value
+        })
+        checkActive()
+        const { analysisId } = await requestSearchCardAnalysis({ ...fields, imageIds })
+        checkActive()
+        saving = true
+        const updated = await updateSearchCard(searchCard.id, {
+          ...fields,
+          material,
+          analysisId,
+          ...(photosChanged && { imageIds }),
+        })
+        return { ...updated, expected: photosChanged ? imageIds : undefined }
+      } catch (error) {
+        // DELETE can remove an attached image. Leave uncertain writes to server-side orphan cleanup.
+        const rejected =
+          error instanceof ApiError && [400, 403, 404, 409].includes(error.status ?? 0)
+        if (saving && photosChanged && !rejected) throw new UnconfirmedPhotoChange()
+        if (getCurrentUser()?.id === userId) {
+          await Promise.allSettled(pending.map((id) => deleteSearchCardImage(id)))
+        }
+        throw error
+      }
     },
-    onSuccess: async ({ rematchScheduled }) => {
+    onSuccess: async ({ rematchScheduled, expected }) => {
+      if (getCurrentUser()?.id !== userId) return
       stopCandidateCheck(queryClient, searchCard.id)
       removeSearchCardCandidates(queryClient, searchCard.id)
+      const key = ['search-card', searchCard.id]
       await Promise.all([
-        queryClient.invalidateQueries({ queryKey: ['search-card', searchCard.id], exact: true }),
+        queryClient.invalidateQueries({ queryKey: key, exact: true }),
         queryClient.invalidateQueries({ queryKey: ['search-cards'] }),
         queryClient.invalidateQueries({ queryKey: ['home-summary'] }),
       ])
+      if (getCurrentUser()?.id !== userId) return
       if (rematchScheduled) startCandidateCheck(queryClient, searchCard.id)
+      if (!active.current) return
+      if (expected) {
+        // Older servers may accept the edit while ignoring imageIds.
+        const latest = queryClient.getQueryState<SearchCardDetail>(key)
+        const saved = latest?.data?.images
+        if (
+          latest?.status !== 'success' ||
+          !saved ||
+          saved.length !== expected.length ||
+          saved.some(({ id }) => !expected.includes(id))
+        )
+          throw new UnconfirmedPhotoChange()
+      }
       back(`/search-cards/${searchCard.id}`, state)
+    },
+    onError: (error) => {
+      if (error instanceof UnconfirmedPhotoChange && getCurrentUser()?.id === userId) {
+        // Refetch when the actual card is opened, preserving the current draft.
+        void queryClient.invalidateQueries({
+          queryKey: ['search-card', searchCard.id],
+          refetchType: 'none',
+        })
+      }
     },
   })
 
@@ -186,7 +269,7 @@ function SearchCardEditForm({ searchCard }: { searchCard: SearchCardDetail }) {
     <form className="search-card-edit-form" onSubmit={submit}>
       <div className="search-card-edit-intro">
         <h1>{searchCard.itemName}</h1>
-        <p>저장하면 수정한 내용으로 다시 분석해요. 기존 사진은 그대로 유지돼요.</p>
+        <p>저장하면 수정한 내용으로 다시 분석해요.</p>
       </div>
       <SearchSection title="기본 정보">
         <BasicFields {...fields} />
@@ -204,6 +287,22 @@ function SearchCardEditForm({ searchCard }: { searchCard: SearchCardDetail }) {
         />
         <FeatureField {...fields} />
       </SearchSection>
+      {!searchCard.images && searchCard.imageUrls?.length ? (
+        <SearchSection title="사진">
+          <p>기존 사진 정보를 불러올 수 없어 사진 변경은 잠시 사용할 수 없어요.</p>
+        </SearchSection>
+      ) : (
+        <EditPhotos
+          initial={initialPhotos}
+          photos={photos}
+          changed={photosChanged}
+          disabled={updateMutation.isPending}
+          onChange={(next) => {
+            setPhotos(next)
+            updateMutation.reset()
+          }}
+        />
+      )}
       <SearchSection title="분실 날짜와 시간">
         <DateTimeFields {...fields} />
       </SearchSection>
@@ -213,7 +312,9 @@ function SearchCardEditForm({ searchCard }: { searchCard: SearchCardDetail }) {
 
       {updateMutation.isError && (
         <p className="search-submit-error" role="alert">
-          수색카드를 저장하지 못했어요. 다시 시도해 주세요.
+          {updateMutation.error instanceof UnconfirmedPhotoChange
+            ? '사진 변경을 확인하지 못했어요. 다시 저장하기 전에 카드 상세에서 사진을 확인해 주세요.'
+            : '수색카드를 저장하지 못했어요. 다시 시도해 주세요.'}
         </p>
       )}
 

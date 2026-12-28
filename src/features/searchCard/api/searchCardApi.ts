@@ -91,7 +91,10 @@ export type SearchCardDetail = {
   bestCandidateScore: number | null
 }
 
-export type UpdateSearchCardRequest = Omit<CreateSearchCardRequest, 'imageIds'>
+export type UpdateSearchCardRequest = Omit<CreateSearchCardRequest, 'imageIds'> & {
+  // Omit to keep existing attachments. An explicit empty array removes all of them.
+  imageIds?: number[]
+}
 
 export type UpdatedSearchCard = {
   searchCardId: number
