@@ -5,6 +5,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { clearAccessToken, getAccessToken } from '../api/accessTokenStore'
 import { login } from '../features/auth/api/authApi'
+import { ProtectedRoute } from '../features/auth/components/ProtectedRoute'
+import { clearAuthSession } from '../features/auth/model/authSessionStore'
 import { LoginPage } from './LoginPage'
 
 vi.mock('../features/auth/api/authApi', () => ({ login: vi.fn() }))
@@ -43,6 +45,23 @@ describe('LoginPage', () => {
     expect(mockedLogin).not.toHaveBeenCalled()
   })
 
+  it('비로그인 상태로 이메일의 후보 링크를 열면 로그인 후 그 후보로 복귀한다', async () => {
+    clearAuthSession()
+    const user = userEvent.setup()
+    mockedLogin.mockResolvedValue({
+      user: { id: 7, email: 'test@example.com', name: '테스트' },
+      accessToken: 'test-token',
+      accessTokenExpiresInSeconds: 1800,
+    })
+    renderLogin('/candidates/301')
+
+    await user.type(await screen.findByLabelText('이메일'), 'test@example.com')
+    await user.type(screen.getByLabelText('비밀번호'), 'password123')
+    await user.click(screen.getByRole('button', { name: '로그인' }))
+
+    expect(await screen.findByText('/candidates/301')).toBeInTheDocument()
+  })
+
   it.each([
     ['/home?from=mail#updates', '/home?from=mail#updates'],
     ['/search-cards/new', '/search-cards/new'],
@@ -78,6 +97,14 @@ function renderLogin(initialEntry = '/login', state?: { from: string }) {
     <MemoryRouter initialEntries={[{ pathname: initialEntry, state }]}>
       <Routes>
         <Route path="/login" element={<LoginPage />} />
+        <Route
+          path="/candidates/:candidateId"
+          element={
+            <ProtectedRoute>
+              <LoginDestination />
+            </ProtectedRoute>
+          }
+        />
         <Route path="*" element={<LoginDestination />} />
       </Routes>
     </MemoryRouter>,
