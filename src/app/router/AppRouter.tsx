@@ -17,6 +17,9 @@ const CandidateListPage = lazy(() =>
 const HomePage = lazy(() =>
   import('../../pages/HomePage').then(({ HomePage }) => ({ default: HomePage })),
 )
+const GuidePage = lazy(() =>
+  import('../../pages/GuidePage').then(({ GuidePage }) => ({ default: GuidePage })),
+)
 const LandingPage = lazy(() =>
   import('../../pages/LandingPage').then(({ LandingPage }) => ({ default: LandingPage })),
 )
@@ -63,6 +66,7 @@ const router = createBrowserRouter([
     element: <MobileLayout />,
     children: [
       { path: '/', element: <LandingPage /> },
+      { path: '/guide', element: <GuidePage /> },
       { path: '/login', element: <LoginPage /> },
       { path: '/signup', element: <SignupPage /> },
       {

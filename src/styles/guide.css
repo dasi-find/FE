@@ -1,0 +1,105 @@
+.guide-header {
+  position: sticky;
+  top: 0;
+  display: grid;
+  grid-template-columns: 44px minmax(0, 1fr) 44px;
+  place-items: center;
+  min-height: 56px;
+  padding-inline: calc(var(--gutter) - 10px);
+  background: var(--surface);
+  z-index: 1;
+}
+
+.guide-header h1 {
+  grid-column: 2;
+  font-size: 17px;
+  font-weight: 650;
+}
+
+.guide-header a {
+  display: grid;
+  place-items: center;
+  min-height: 44px;
+  min-width: 44px;
+  color: var(--blue);
+  font-weight: 600;
+}
+
+.guide-content {
+  display: grid;
+  gap: 24px;
+  padding: 16px var(--gutter) 28px;
+}
+
+.guide-content h2 {
+  font-size: 26px;
+  letter-spacing: -0.04em;
+}
+
+.guide-steps {
+  display: grid;
+  gap: 22px;
+  padding: 0;
+  list-style: none;
+  counter-reset: step;
+}
+
+.guide-steps li {
+  position: relative;
+  padding-left: 38px;
+  counter-increment: step;
+}
+
+.guide-steps li::before {
+  content: counter(step);
+  position: absolute;
+  left: 0;
+  top: -2px;
+  display: grid;
+  place-items: center;
+  width: 27px;
+  height: 27px;
+  border-radius: 50%;
+  font-size: 15px;
+  font-weight: 650;
+  background: var(--blue);
+  color: white;
+}
+
+.guide-steps h3,
+.guide-note strong {
+  display: block;
+  font-size: 17px;
+  color: var(--ink);
+  line-height: 1.45;
+}
+
+.guide-steps p,
+.guide-note {
+  margin-top: 5px;
+  color: var(--secondary);
+  font-size: 15px;
+  line-height: 1.58;
+}
+
+.guide-note {
+  margin: 0;
+  border-radius: 16px;
+  background: var(--tint);
+  padding: 17px;
+  color: #344766;
+}
+
+.guide-note strong {
+  margin-bottom: 6px;
+}
+
+.guide-note a {
+  display: flex;
+  gap: 5px;
+  align-items: center;
+  min-height: 44px;
+  margin: 5px 0 -9px;
+  color: var(--blue);
+  font-weight: 650;
+}

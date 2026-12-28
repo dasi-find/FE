@@ -13,9 +13,13 @@ export function LandingPage() {
       <section className="landing-screen">
         <header className="landing-brand">
           <span className="app-name">Refind</span>
-          {signedIn && (
+          {signedIn ? (
             <Link viewTransition to="/home">
               홈으로
+            </Link>
+          ) : (
+            <Link viewTransition to="/guide">
+              이용 안내
             </Link>
           )}
         </header>

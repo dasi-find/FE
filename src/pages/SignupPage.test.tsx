@@ -81,6 +81,11 @@ describe('SignupPage', () => {
     expect(screen.getByLabelText('이메일')).toHaveAttribute('readonly')
   })
 
+  it('선택 이메일 알림의 초기값은 수신 거부다', () => {
+    renderSignup()
+    expect(screen.getByRole('checkbox', { name: /선택/ })).not.toBeChecked()
+  })
+
   it.each([
     {
       name: '김민준',
@@ -93,6 +98,12 @@ describe('SignupPage', () => {
       from: '/search-cards/new',
       destination: '수색카드 등록',
       verifiedEmail: 'HELLO@example.com',
+    },
+    {
+      name: '수색중',
+      from: '/candidates/321',
+      destination: '원래 후보',
+      verifiedEmail: 'hello@example.com',
     },
   ])(
     '인증 후 이름에 $name 입력 시 가입을 완료하고 $destination 화면으로 이동한다',
@@ -135,6 +146,9 @@ describe('SignupPage', () => {
       await user.type(screen.getByLabelText('비밀번호', { selector: 'input' }), 'password123')
       await user.type(screen.getByLabelText('비밀번호 확인'), 'password123')
       await user.click(screen.getByLabelText('[필수] 이용약관에 동의합니다.'))
+      if (from) {
+        await user.click(screen.getByRole('checkbox', { name: /선택/ }))
+      }
       await user.click(screen.getByLabelText('[필수] 개인정보 처리방침에 동의합니다.'))
       await user.click(screen.getByRole('button', { name: '회원가입 완료' }))
 
@@ -144,7 +158,7 @@ describe('SignupPage', () => {
         verificationToken: 'evt_token',
         password: 'password123',
         name,
-        agreements: { terms: true, privacy: true, emailNotification: true },
+        agreements: { terms: true, privacy: true, emailNotification: Boolean(from) },
       })
       expect(getAccessToken()).toBe('signup-access-token')
     },
@@ -159,6 +173,7 @@ function renderSignup(from?: string) {
         <Route path="/signup" element={<SignupPage />} />
         <Route path="/home" element={<p>가입 후 홈</p>} />
         <Route path="/search-cards/new" element={<p>수색카드 등록</p>} />
+        <Route path="/candidates/321" element={<p>원래 후보</p>} />
       </Routes>
     </MemoryRouter>,
   )

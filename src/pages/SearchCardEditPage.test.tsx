@@ -4,7 +4,10 @@ import userEvent from '@testing-library/user-event'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { ApiError } from '../api/apiError'
 import {
+  deleteSearchCardImage,
+  uploadSearchCardImage,
   getSearchCard,
   requestSearchCardAnalysis,
   updateSearchCard,
@@ -14,6 +17,8 @@ import { SearchCardEditPage } from './SearchCardEditPage'
 
 vi.mock('../features/searchCard/api/searchCardApi', () => ({
   getSearchCard: vi.fn(),
+  uploadSearchCardImage: vi.fn(),
+  deleteSearchCardImage: vi.fn(),
   requestSearchCardAnalysis: vi.fn(),
   updateSearchCard: vi.fn(),
 }))
@@ -48,6 +53,10 @@ vi.mock('../features/searchCard/components/KakaoPlacePicker', () => ({
   ),
 }))
 
+const upload = vi.mocked(uploadSearchCardImage)
+const removeUpload = vi.mocked(deleteSearchCardImage)
+const newImage = { imageId: 311, imageType: 'ACTUAL' as const, imageUrl: '/new.jpg' }
+const file = new File(['new'], 'front.jpg', { type: 'image/jpeg' })
 const mockedGetSearchCard = vi.mocked(getSearchCard)
 const mockedAnalyze = vi.mocked(requestSearchCardAnalysis)
 const mockedUpdateSearchCard = vi.mocked(updateSearchCard)
@@ -80,6 +89,8 @@ const searchCard: SearchCardDetail = {
 
 describe('SearchCardEditPage', () => {
   beforeEach(() => {
+    upload.mockReset().mockResolvedValue(newImage)
+    removeUpload.mockReset().mockResolvedValue(null)
     mockedGetSearchCard.mockReset()
     mockedAnalyze.mockReset().mockResolvedValue({
       analysisId: 802,
@@ -146,6 +157,163 @@ describe('SearchCardEditPage', () => {
     expect(client.getQueryData(['search-card', 12])).toEqual(updated)
     expect(client.getQueryData(['candidate-check', 12])).toBeUndefined()
   })
+
+  it('기존 사진은 다시 올리지 않고 새 사진과 함께 분석·저장한다', async () => {
+    const user = userEvent.setup()
+    mockedGetSearchCard.mockResolvedValueOnce(searchCard).mockResolvedValueOnce({
+      ...searchCard,
+      images: [
+        { id: 310, imageUrl: '/wallet.jpg', imageType: 'ACTUAL' },
+        { id: 311, imageUrl: '/new.jpg', imageType: 'REFERENCE' },
+      ],
+    })
+    renderPage('/search-cards/12/edit')
+    await user.upload(await screen.findByLabelText('사진 추가'), file)
+    await user.selectOptions(screen.getByRole('combobox', { name: '사진 2 종류' }), 'REFERENCE')
+    expect(upload).not.toHaveBeenCalled()
+    await user.click(screen.getByRole('button', { name: '변경사항 저장' }))
+    await screen.findByText('상세 화면')
+    expect(upload).toHaveBeenCalledExactlyOnceWith(file, 'REFERENCE')
+    expect(mockedAnalyze).toHaveBeenCalledWith(expect.objectContaining({ imageIds: [310, 311] }))
+    expect(mockedUpdateSearchCard).toHaveBeenCalledWith(
+      12,
+      expect.objectContaining({ imageIds: [310, 311] }),
+    )
+    expect(removeUpload).not.toHaveBeenCalled()
+  })
+
+  it('기존 사진을 교체하고 저장이 끝날 때까지 기존 파일을 직접 삭제하지 않는다', async () => {
+    const user = userEvent.setup()
+    mockedGetSearchCard.mockResolvedValueOnce(searchCard).mockResolvedValueOnce({
+      ...searchCard,
+      images: [{ id: 311, imageUrl: '/new.jpg', imageType: 'ACTUAL' }],
+    })
+    renderPage('/search-cards/12/edit')
+    expect(await screen.findByRole('img', { name: '사진 1' })).toHaveAttribute('src', '/wallet.jpg')
+    await user.upload(screen.getByLabelText('사진 1 교체'), file)
+    expect(screen.getByText(file.name)).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: '변경사항 저장' }))
+    await screen.findByText('상세 화면')
+    expect(upload).toHaveBeenCalledExactlyOnceWith(file, 'ACTUAL')
+    expect(mockedAnalyze).toHaveBeenCalledWith(expect.objectContaining({ imageIds: [311] }))
+    expect(mockedUpdateSearchCard).toHaveBeenCalledWith(
+      12,
+      expect.objectContaining({ imageIds: [311] }),
+    )
+    expect(removeUpload).not.toHaveBeenCalled()
+  })
+
+  it('모든 사진을 지우면 분석과 수정에 빈 배열을 전달한다', async () => {
+    const user = userEvent.setup()
+    mockedGetSearchCard
+      .mockResolvedValueOnce(searchCard)
+      .mockResolvedValueOnce({ ...searchCard, images: [] })
+    renderPage('/search-cards/12/edit')
+    await user.click(await screen.findByRole('button', { name: '사진 1 삭제' }))
+    await user.click(screen.getByRole('button', { name: '변경사항 저장' }))
+    await screen.findByText('상세 화면')
+    expect(mockedAnalyze).toHaveBeenCalledWith(expect.objectContaining({ imageIds: [] }))
+    expect(mockedUpdateSearchCard).toHaveBeenCalledWith(
+      12,
+      expect.objectContaining({ imageIds: [] }),
+    )
+    expect(removeUpload).not.toHaveBeenCalled()
+  })
+
+  it('저장 전 사진 변경을 취소하거나 화면을 나가면 서버에 올리지 않는다', async () => {
+    const user = userEvent.setup()
+    mockedGetSearchCard.mockResolvedValue(searchCard)
+    renderPage('/search-cards/12/edit')
+    await user.upload(await screen.findByLabelText('사진 1 교체'), file)
+    await user.click(screen.getByRole('button', { name: '사진 변경 취소' }))
+    expect(screen.getByRole('img', { name: '사진 1' })).toHaveAttribute('src', '/wallet.jpg')
+    await user.upload(screen.getByLabelText('사진 추가'), file)
+    await user.click(screen.getByRole('link', { name: '취소' }))
+    await screen.findByText('상세 화면')
+    expect(upload).not.toHaveBeenCalled()
+    expect(removeUpload).not.toHaveBeenCalled()
+    expect(mockedUpdateSearchCard).not.toHaveBeenCalled()
+  })
+
+  it('사진 개수·형식·크기를 검사하고 기존 사진을 유지한다', async () => {
+    const user = userEvent.setup({ applyAccept: false })
+    mockedGetSearchCard.mockResolvedValue(searchCard)
+    renderPage('/search-cards/12/edit')
+    const add = await screen.findByLabelText('사진 추가')
+    await user.upload(add, Array(5).fill(file))
+    expect(screen.getByRole('alert')).toHaveTextContent('최대 5장')
+    await user.upload(add, new File(['x'], 'image.gif', { type: 'image/gif' }))
+    expect(screen.getByRole('alert')).toHaveTextContent('JPG, PNG, WebP')
+    const large = new File(['x'], 'large.jpg', { type: 'image/jpeg' })
+    Object.defineProperty(large, 'size', { value: 10 * 1024 * 1024 + 1 })
+    await user.upload(screen.getByLabelText('사진 1 교체'), large)
+    expect(screen.getByRole('alert')).toHaveTextContent('10MB')
+    expect(screen.getByRole('img', { name: '사진 1' })).toHaveAttribute('src', '/wallet.jpg')
+    expect(upload).not.toHaveBeenCalled()
+  })
+
+  it.each(['업로드', '분석', '요청 거절'])(
+    '%s 실패 시 이번에 올린 사진만 정리하고 선택을 유지한다',
+    async (step) => {
+      const user = userEvent.setup()
+      mockedGetSearchCard.mockResolvedValue(searchCard)
+      if (step === '업로드')
+        upload.mockResolvedValueOnce(newImage).mockRejectedValueOnce(new Error())
+      if (step === '분석') mockedAnalyze.mockRejectedValueOnce(new Error())
+      if (step === '요청 거절')
+        mockedUpdateSearchCard.mockRejectedValueOnce(new ApiError('입력 오류', 'COMMON4001', 400))
+      renderPage('/search-cards/12/edit')
+      await user.upload(
+        await screen.findByLabelText('사진 추가'),
+        step === '업로드' ? [file, new File(['x'], 'back.jpg', { type: 'image/jpeg' })] : file,
+      )
+      await user.click(screen.getByRole('button', { name: '변경사항 저장' }))
+      await screen.findByRole('alert')
+      expect(screen.getByText(file.name)).toBeInTheDocument()
+      expect(removeUpload).toHaveBeenCalledExactlyOnceWith(311)
+    },
+  )
+
+  it('저장 전에 돌아가면 업로드가 늦게 완료돼도 임시 사진을 정리하고 저장하지 않는다', async () => {
+    const user = userEvent.setup()
+    mockedGetSearchCard.mockResolvedValue(searchCard)
+    let resolveUpload!: (value: typeof newImage) => void
+    upload.mockReturnValueOnce(
+      new Promise((resolve) => {
+        resolveUpload = resolve
+      }),
+    )
+    renderPage('/search-cards/12/edit')
+    await user.upload(await screen.findByLabelText('사진 추가'), file)
+    await user.click(screen.getByRole('button', { name: '변경사항 저장' }))
+    await waitFor(() => expect(upload).toHaveBeenCalled())
+    await user.click(screen.getByRole('link', { name: '수색카드 상세로 돌아가기' }))
+    await screen.findByText('상세 화면')
+    resolveUpload(newImage)
+    await waitFor(() => expect(removeUpload).toHaveBeenCalledExactlyOnceWith(311))
+    expect(mockedAnalyze).not.toHaveBeenCalled()
+    expect(mockedUpdateSearchCard).not.toHaveBeenCalled()
+  })
+
+  it.each(['저장 응답 유실', '상세 불일치', '재조회 실패'])(
+    '%s 시 저장 여부가 모호한 사진을 삭제하지 않고 확인을 안내한다',
+    async (step) => {
+      const user = userEvent.setup()
+      mockedGetSearchCard.mockResolvedValue(searchCard)
+      if (step === '저장 응답 유실')
+        mockedUpdateSearchCard.mockRejectedValueOnce(new ApiError('시간 초과', 'NETWORK_ERROR'))
+      if (step === '재조회 실패')
+        mockedGetSearchCard
+          .mockResolvedValueOnce(searchCard)
+          .mockRejectedValueOnce(new Error('실패'))
+      renderPage('/search-cards/12/edit')
+      await user.upload(await screen.findByLabelText('사진 추가'), file)
+      await user.click(screen.getByRole('button', { name: '변경사항 저장' }))
+      expect(await screen.findByText(/사진 변경을 확인하지 못했어요/)).toBeInTheDocument()
+      expect(screen.queryByText('상세 화면')).not.toBeInTheDocument()
+      expect(removeUpload).not.toHaveBeenCalled()
+    },
+  )
 
   it('텍스트 분석으로 다른 재질이 제안돼도 사용자가 확정한 재질을 저장한다', async () => {
     const user = userEvent.setup()

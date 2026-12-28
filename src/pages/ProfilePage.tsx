@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Bell, LockKeyhole, Pencil } from 'lucide-react'
+import { Bell, ChevronRight, LockKeyhole, Pencil } from 'lucide-react'
 import { useState, type FormEvent } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { Link, useNavigate } from 'react-router-dom'
 
 import { clearAccessToken } from '../api/accessTokenStore'
 import { logout } from '../features/auth/api/authApi'
@@ -78,6 +78,15 @@ export function ProfilePage() {
               </button>
             </>
           )}
+          <Link
+            className="profile-group profile-row profile-guide"
+            viewTransition
+            to="/guide"
+            state={{ from: '/profile' }}
+          >
+            <span>서비스 이용 안내</span>
+            <ChevronRight size={18} aria-hidden="true" />
+          </Link>
         </div>
         <HomeBottomNavigation active="profile" />
       </section>
@@ -158,7 +167,7 @@ function ProfileForm({ profile }: { profile: UserProfile }) {
         <Bell size={21} aria-hidden="true" />
         <span>
           <strong>이메일 알림</strong>
-          <small>새 후보와 수색 만료 소식을 받아요.</small>
+          <small>새 후보 소식을 이메일로 받아요.</small>
         </span>
         <input
           type="checkbox"

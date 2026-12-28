@@ -27,6 +27,7 @@ describe('LandingPage', () => {
     ).toBeInTheDocument()
     expect(screen.getByText(/30일 동안 경찰청 습득물과 비교/)).toBeInTheDocument()
     const login = screen.getByRole('link', { name: '로그인' })
+    expect(screen.getByRole('link', { name: '이용 안내' })).toHaveAttribute('href', '/guide')
     expect(login).toHaveClass('primary-button')
     expect(login.closest('footer')).toBeInTheDocument()
     expect(screen.queryByRole('link', { name: '잃어버린 물건 등록' })).not.toBeInTheDocument()
