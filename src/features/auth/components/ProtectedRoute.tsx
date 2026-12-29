@@ -20,6 +20,8 @@ export function ProtectedRoute({ children }: PropsWithChildren) {
     )
   }
 
+  if (authSessionStatus === 'withdrawn') return <Navigate to="/" replace />
+
   if (authSessionStatus === 'anonymous') {
     const from = `${location.pathname}${location.search}${location.hash}`
     return <Navigate to="/login" replace state={{ from }} />

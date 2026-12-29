@@ -1,13 +1,21 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { render, screen } from '@testing-library/react'
+import { act, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { clearAccessToken, getAccessToken } from '../api/accessTokenStore'
+import { ApiError } from '../api/apiError'
 import { logout } from '../features/auth/api/authApi'
+import { ProtectedRoute } from '../features/auth/components/ProtectedRoute'
 import { getCurrentUser, saveAuthSession } from '../features/auth/model/authSessionStore'
-import { getMyProfile, updateMyProfile, type UserProfile } from '../features/user/api/userApi'
+import {
+  getMyProfile,
+  updateMyProfile,
+  withdrawAccount,
+  type UserProfile,
+} from '../features/user/api/userApi'
+import { LandingPage } from './LandingPage'
 import { ProfilePage } from './ProfilePage'
 
 vi.mock('../features/home/api/homeApi', () => ({
@@ -17,12 +25,14 @@ vi.mock('../features/home/api/homeApi', () => ({
 vi.mock('../features/user/api/userApi', () => ({
   getMyProfile: vi.fn(),
   updateMyProfile: vi.fn(),
+  withdrawAccount: vi.fn(),
 }))
 vi.mock('../features/auth/api/authApi', () => ({ logout: vi.fn() }))
 
 const mockedGetMyProfile = vi.mocked(getMyProfile)
 const mockedUpdateMyProfile = vi.mocked(updateMyProfile)
 const mockedLogout = vi.mocked(logout)
+const mockedWithdraw = vi.mocked(withdrawAccount)
 
 const profile: UserProfile = {
   id: 7,
@@ -37,6 +47,7 @@ describe('ProfilePage', () => {
     mockedGetMyProfile.mockReset()
     mockedUpdateMyProfile.mockReset()
     mockedLogout.mockReset()
+    mockedWithdraw.mockReset()
     saveAuthSession({
       user: { id: 7, email: 'hello@example.com', name: '민준' },
       accessToken: 'access-token',
@@ -129,9 +140,124 @@ describe('ProfilePage', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent('로그아웃하지 못했어요.')
     expect(getAccessToken()).toBe('access-token')
   })
+
+  it('탈퇴 안내에서 동의하기 전에 제출하지 못하고 취소하면 입력을 지운다', async () => {
+    const user = userEvent.setup()
+    mockedGetMyProfile.mockResolvedValue(profile)
+    renderProfile()
+    const open = await screen.findByRole('button', { name: '회원 탈퇴' })
+    await user.click(open)
+    const dialog = within(screen.getByRole('dialog'))
+    expect(dialog.getByText(/복구할 수 없어요/)).toHaveTextContent(/수색카드/)
+    expect(dialog.getByText(/사진/)).toBeVisible()
+    const submit = dialog.getByRole('button', { name: '탈퇴하기' })
+    const input = dialog.getByLabelText('현재 비밀번호')
+    expect(input).toHaveAttribute('type', 'password')
+    expect(input).toHaveAttribute('autocomplete', 'current-password')
+    expect(submit).toBeDisabled()
+    await user.type(input, 'password{Enter}')
+    expect(submit).toBeDisabled()
+    await user.click(dialog.getByRole('checkbox'))
+    expect(submit).toBeEnabled()
+    await user.click(dialog.getByRole('button', { name: '취소' }))
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    await user.click(open)
+    expect(screen.getByLabelText('현재 비밀번호')).toHaveValue('')
+    expect(within(screen.getByRole('dialog')).getByRole('checkbox')).not.toBeChecked()
+    expect(mockedWithdraw).not.toHaveBeenCalled()
+    expect(getCurrentUser()?.id).toBe(7)
+  })
+
+  it.each([
+    ['USER4001', 400, /현재 비밀번호/],
+    ['COMMON4004', 400, /탈퇴 동의/],
+    ['COMMON4291', 429, /잠시 후/],
+    ['NETWORK_ERROR', null, /확인하지 못했어요/],
+  ] as const)(
+    '탈퇴 실패 %s 때 세션은 유지하고 민감한 입력을 지운다',
+    async (code, status, message) => {
+      const user = userEvent.setup()
+      mockedGetMyProfile.mockResolvedValue(profile)
+      mockedWithdraw.mockRejectedValue(new ApiError('internal-error', code, status))
+      renderProfile()
+      await user.click(await screen.findByRole('button', { name: '회원 탈퇴' }))
+      const dialog = within(screen.getByRole('dialog'))
+      await user.type(dialog.getByLabelText('현재 비밀번호'), 'secret')
+      await user.click(dialog.getByRole('checkbox'))
+      await user.click(dialog.getByRole('button', { name: '탈퇴하기' }))
+      expect(await dialog.findByRole('alert')).toHaveTextContent(message)
+      expect(dialog.getByLabelText('현재 비밀번호')).toHaveValue('')
+      expect(getAccessToken()).toBe('access-token')
+      expect(mockedLogout).not.toHaveBeenCalled()
+    },
+  )
+
+  it('탈퇴 처리 중 중복 요청을 막고 완료 시 캐시를 비운 뒤 랜딩으로 이동한다', async () => {
+    const user = userEvent.setup()
+    mockedGetMyProfile.mockResolvedValue(profile)
+    let finish!: (result: null) => void
+    mockedWithdraw.mockReturnValue(
+      new Promise((resolve) => {
+        finish = resolve
+      }),
+    )
+    const client = renderProfile(true)
+    client.setQueryData(['search-card', 1], { itemName: '개인 사진' })
+    await user.click(await screen.findByRole('button', { name: '회원 탈퇴' }))
+    const dialog = within(screen.getByRole('dialog'))
+    await user.type(dialog.getByLabelText('현재 비밀번호'), ' exact password ')
+    await user.click(dialog.getByRole('checkbox'))
+    await user.dblClick(dialog.getByRole('button', { name: '탈퇴하기' }))
+    expect(mockedWithdraw).toHaveBeenCalledExactlyOnceWith(' exact password ')
+    expect(dialog.getByRole('button', { name: /탈퇴 처리 중/ })).toBeDisabled()
+    expect(dialog.getByRole('button', { name: '취소' })).toBeDisabled()
+    expect(getCurrentUser()?.id).toBe(7)
+    finish(null)
+    expect(await screen.findByRole('status')).toHaveTextContent('회원 탈퇴가 완료됐어요.')
+    expect(screen.getByRole('link', { name: '로그인' })).toBeInTheDocument()
+    expect(getCurrentUser()).toBeNull()
+    expect(getAccessToken()).toBeNull()
+    expect(client.getQueryCache().getAll()).toHaveLength(0)
+    expect(client.getMutationCache().getAll()).toHaveLength(0)
+    expect(mockedLogout).not.toHaveBeenCalled()
+  })
+
+  it('세션이 만료된 경우 탈퇴 완료 안내 대신 로그인을 요청한다', async () => {
+    const user = userEvent.setup()
+    mockedGetMyProfile.mockResolvedValue(profile)
+    mockedWithdraw.mockRejectedValue(new ApiError('expired', 'AUTH4012', 401))
+    renderProfile(true)
+    await user.click(await screen.findByRole('button', { name: '회원 탈퇴' }))
+    const dialog = within(screen.getByRole('dialog'))
+    await user.type(dialog.getByLabelText('현재 비밀번호'), 'secret')
+    await user.click(dialog.getByRole('checkbox'))
+    await user.click(dialog.getByRole('button', { name: '탈퇴하기' }))
+    expect(await screen.findByText('로그인 화면')).toBeInTheDocument()
+    expect(getAccessToken()).toBeNull()
+    expect(mockedWithdraw).toHaveBeenCalledOnce()
+  })
+
+  it('탈퇴 전 프로필 저장 응답이 뒤늦게 도착해도 로그인 정보를 복구하지 않는다', async () => {
+    const user = userEvent.setup()
+    mockedGetMyProfile.mockResolvedValue(profile)
+    let finish!: (user: UserProfile) => void
+    mockedUpdateMyProfile.mockReturnValue(
+      new Promise((resolve) => {
+        finish = resolve
+      }),
+    )
+    const client = renderProfile(true)
+    await user.click(await screen.findByRole('button', { name: '변경사항 저장' }))
+    act(clearAccessToken)
+    expect(await screen.findByText('로그인 화면')).toBeInTheDocument()
+    client.clear()
+    await act(async () => finish(profile))
+    expect(getCurrentUser()).toBeNull()
+    expect(client.getQueryData(['my-profile'])).toBeUndefined()
+  })
 })
 
-function renderProfile() {
+function renderProfile(protectedPage = false) {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false, gcTime: 0 } },
   })
@@ -140,10 +266,23 @@ function renderProfile() {
     <QueryClientProvider client={queryClient}>
       <MemoryRouter initialEntries={['/profile']}>
         <Routes>
-          <Route path="/profile" element={<ProfilePage />} />
+          <Route
+            path="/profile"
+            element={
+              protectedPage ? (
+                <ProtectedRoute>
+                  <ProfilePage />
+                </ProtectedRoute>
+              ) : (
+                <ProfilePage />
+              )
+            }
+          />
+          <Route path="/" element={<LandingPage />} />
           <Route path="/login" element={<p>로그인 화면</p>} />
         </Routes>
       </MemoryRouter>
     </QueryClientProvider>,
   )
+  return queryClient
 }

@@ -4,9 +4,26 @@ import { clearAccessToken, getAccessToken, setAccessToken } from './accessTokenS
 import { toApiError } from './apiError'
 import type { ApiResponse } from './types'
 
+declare module 'axios' {
+  interface AxiosRequestConfig {
+    skipAuthRefresh?: boolean
+  }
+}
+
+// UI guard against a shared refresh cookie switching accounts. BE verifies the JWT.
+function tokenSubject(token: string | null) {
+  const payload = token?.split('.')[1]
+  if (!payload) return null
+  try {
+    const { sub } = JSON.parse(atob(payload.replaceAll('-', '+').replaceAll('_', '/')))
+    return typeof sub === 'string' ? sub : null
+  } catch {
+    return null
+  }
+}
+
 type RetryableRequestConfig = InternalAxiosRequestConfig & {
   hasRetriedAfterRefresh?: boolean
-  skipAuthRefresh?: boolean
 }
 
 type RefreshAccessTokenResult = {
@@ -70,11 +87,14 @@ export function createHttpClient({
     if (!canRefresh) return Promise.reject(error)
 
     config.hasRetriedAfterRefresh = true
+    const previousToken = readAccessToken()
 
     try {
       refreshRequest ??= refreshClient
         .post<ApiResponse<RefreshAccessTokenResult>>('/v1/auth/token/refresh', {})
         .then(({ data }) => {
+          if (readAccessToken() !== previousToken) throw error
+          if (tokenSubject(previousToken) !== tokenSubject(data.result.accessToken)) throw error
           saveAccessToken(data.result.accessToken)
           return data.result.accessToken
         })
@@ -89,7 +109,7 @@ export function createHttpClient({
 
       return client(config)
     } catch (refreshError) {
-      removeAccessToken()
+      if (readAccessToken() === previousToken) removeAccessToken()
       return Promise.reject(refreshError)
     }
   })

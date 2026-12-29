@@ -361,6 +361,45 @@
   font-weight: 500;
 }
 
+.profile-withdraw {
+  justify-self: center;
+  min-height: 44px;
+  padding-inline: 16px;
+  color: var(--secondary);
+  font-size: 14px;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.withdraw-fields {
+  display: grid;
+  gap: 8px;
+  padding: 2px 20px 12px;
+  background: var(--surface);
+  text-align: left;
+}
+
+.withdraw-fields .auth-field {
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.withdraw-fields input[type='password'] {
+  font-weight: 400;
+}
+
+.withdrawal-complete {
+  display: grid;
+  min-height: 48px;
+  place-items: center;
+  padding: 12px;
+  border-radius: 14px;
+  background: var(--tint);
+  color: var(--blue);
+  font-size: 15px;
+  font-weight: 600;
+}
+
 .profile-loading {
   display: grid;
   gap: 18px;

@@ -1,11 +1,19 @@
 import { ArrowRight } from 'lucide-react'
-import { useSyncExternalStore } from 'react'
+import { useEffect, useState, useSyncExternalStore } from 'react'
 import { Link } from 'react-router-dom'
 
-import { getAuthSessionStatus, subscribeAuthSession } from '../features/auth/model/authSessionStore'
+import {
+  clearAuthSession,
+  getAuthSessionStatus,
+  subscribeAuthSession,
+} from '../features/auth/model/authSessionStore'
 
 export function LandingPage() {
   const session = useSyncExternalStore(subscribeAuthSession, getAuthSessionStatus)
+  const [withdrawn] = useState(session === 'withdrawn')
+  useEffect(() => {
+    if (session === 'withdrawn') clearAuthSession()
+  }, [session])
   const signedIn = session === 'authenticated'
 
   return (
@@ -23,6 +31,11 @@ export function LandingPage() {
             </Link>
           )}
         </header>
+        {!signedIn && withdrawn && (
+          <p className="withdrawal-complete" role="status">
+            회원 탈퇴가 완료됐어요.
+          </p>
+        )}
         <div className="landing-hero">
           <h1>
             잃어버린 물건,

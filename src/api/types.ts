@@ -27,6 +27,7 @@ export type ApiErrorCode =
   | 'AUTH4012'
   | 'AUTH4091'
   | 'AUTH4101'
+  | 'USER4001'
   | 'SEARCH4091'
   | 'IMAGE4131'
   | 'IMAGE4151'
