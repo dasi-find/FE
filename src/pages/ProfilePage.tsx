@@ -6,7 +6,7 @@ import { Link, useNavigate } from 'react-router-dom'
 import { clearAccessToken } from '../api/accessTokenStore'
 import { logout } from '../features/auth/api/authApi'
 import { nameSchema } from '../features/auth/model/authSchemas'
-import { updateCurrentUser } from '../features/auth/model/authSessionStore'
+import { getCurrentUser, updateCurrentUser } from '../features/auth/model/authSessionStore'
 import { HomeBottomNavigation } from '../features/home/components/HomeBottomNavigation'
 import {
   getMyProfile,
@@ -14,12 +14,14 @@ import {
   type UpdateUserProfileRequest,
   type UserProfile,
 } from '../features/user/api/userApi'
+import { WithdrawalDialog } from '../features/user/components/WithdrawalDialog'
 
 const profileQueryKey = ['my-profile'] as const
 
 export function ProfilePage() {
   const navigate = useNavigate()
   const queryClient = useQueryClient()
+  const [withdrawing, setWithdrawing] = useState(false)
   const profileQuery = useQuery({ queryKey: profileQueryKey, queryFn: getMyProfile })
   const logoutMutation = useMutation({
     mutationFn: logout,
@@ -87,6 +89,24 @@ export function ProfilePage() {
             <span>서비스 이용 안내</span>
             <ChevronRight size={18} aria-hidden="true" />
           </Link>
+          {profileQuery.data && (
+            <button
+              className="profile-withdraw"
+              type="button"
+              disabled={logoutMutation.isPending}
+              onClick={() => setWithdrawing(true)}
+              aria-haspopup="dialog"
+            >
+              회원 탈퇴
+            </button>
+          )}
+          {withdrawing && profileQuery.data && (
+            <WithdrawalDialog
+              key={profileQuery.data.id}
+              userId={profileQuery.data.id}
+              dismiss={() => setWithdrawing(false)}
+            />
+          )}
         </div>
         <HomeBottomNavigation active="profile" />
       </section>
@@ -104,6 +124,7 @@ function ProfileForm({ profile }: { profile: UserProfile }) {
   const updateMutation = useMutation({
     mutationFn: (request: UpdateUserProfileRequest) => updateMyProfile(request),
     onSuccess: (updatedProfile) => {
+      if (getCurrentUser()?.id !== updatedProfile.id) return
       queryClient.setQueryData(profileQueryKey, updatedProfile)
       updateCurrentUser({
         id: updatedProfile.id,

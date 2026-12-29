@@ -130,6 +130,39 @@ describe('httpClient', () => {
     expect(requestCount).toBe(1)
   })
 
+  it('비밀번호 확인이 필요한 탈퇴 요청은 401에도 한 번만 전송한다', async () => {
+    const adapter = vi.fn<AxiosAdapter>(async (config) => {
+      throw unauthorized(config)
+    })
+    const client = createHttpClient({ adapter, readAccessToken: () => 'expired' })
+    await expect(
+      client.post(
+        '/v1/users/me/withdrawal',
+        { password: 'secret', confirmed: true },
+        { skipAuthRefresh: true },
+      ),
+    ).rejects.toMatchObject({ status: 401 })
+    expect(adapter).toHaveBeenCalledOnce()
+  })
+
+  it('이미 세션을 비웠다면 지연된 갱신 응답으로 토큰을 되살리지 않는다', async () => {
+    let token: string | null = 'old-token'
+    const adapter: AxiosAdapter = async (config) => {
+      if (config.url !== '/v1/auth/token/refresh') throw unauthorized(config)
+      token = null
+      return response(config, { result: { accessToken: 'late-token' } })
+    }
+    const client = createHttpClient({
+      adapter,
+      readAccessToken: () => token,
+      saveAccessToken: (next) => {
+        token = next
+      },
+    })
+    await expect(client.get('/v1/home')).rejects.toBeInstanceOf(ApiError)
+    expect(token).toBeNull()
+  })
+
   it('재발급 실패 시 Token을 제거하고 무한 재시도하지 않는다', async () => {
     let requestCount = 0
     const removeAccessToken = vi.fn()
@@ -146,5 +179,31 @@ describe('httpClient', () => {
     await expect(client.get('/v1/home')).rejects.toBeInstanceOf(ApiError)
     expect(removeAccessToken).toHaveBeenCalledOnce()
     expect(requestCount).toBe(2)
+  })
+
+  it('다른 계정의 갱신 쿠키로 보호된 요청을 재전송하지 않는다', async () => {
+    const jwt = (sub: string) => `test.${btoa(JSON.stringify({ sub }))}.test`
+    let token: string | null = jwt('7')
+    let requests = 0
+    const adapter: AxiosAdapter = async (config) => {
+      if (config.url === '/v1/auth/token/refresh') {
+        return response(config, { result: { accessToken: jwt('123') } })
+      }
+      requests++
+      throw unauthorized(config)
+    }
+    const client = createHttpClient({
+      adapter,
+      readAccessToken: () => token,
+      saveAccessToken: (next) => {
+        token = next
+      },
+      removeAccessToken: () => {
+        token = null
+      },
+    })
+    await expect(client.get('/v1/users/me')).rejects.toBeInstanceOf(ApiError)
+    expect(token).toBeNull()
+    expect(requests).toBe(1)
   })
 })

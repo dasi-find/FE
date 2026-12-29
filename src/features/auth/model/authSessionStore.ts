@@ -6,7 +6,7 @@ import {
 import type { AuthResult, AuthUser } from '../api/authApi'
 
 type UserListener = () => void
-export type AuthSessionStatus = 'checking' | 'authenticated' | 'anonymous'
+export type AuthSessionStatus = 'checking' | 'authenticated' | 'anonymous' | 'withdrawn'
 
 let currentUser: AuthUser | null = null
 let authSessionStatus: AuthSessionStatus = 'checking'
@@ -55,8 +55,16 @@ export function updateCurrentUser(user: AuthUser) {
 }
 
 export function clearAuthSession() {
+  endSession('anonymous')
+}
+
+export function completeWithdrawal() {
+  endSession('withdrawn')
+}
+
+function endSession(status: 'anonymous' | 'withdrawn') {
   currentUser = null
-  authSessionStatus = 'anonymous'
+  authSessionStatus = status
   clearAccessToken()
   notify()
 }
