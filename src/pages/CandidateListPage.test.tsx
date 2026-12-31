@@ -11,6 +11,7 @@ import {
 } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { ApiError } from '../api/apiError'
 import { getCandidates, type CandidateSummary } from '../features/candidate/api/candidateApi'
 import { startCandidateCheck } from '../features/candidate/api/candidateCheck'
 import { getSearchCard, type SearchCardDetail } from '../features/searchCard/api/searchCardApi'
@@ -329,11 +330,76 @@ describe('CandidateListPage', () => {
     },
   )
 
-  it('잘못된 카드 주소에서도 홈으로 돌아갈 수 있다', () => {
-    renderPage('/search-cards/invalid/candidates')
-    expect(screen.getByRole('link', { name: '이전 화면' })).toHaveAttribute('href', '/home')
-    expect(screen.getByText('잘못된 수색카드예요.')).toBeInTheDocument()
-    expect(mockedGetCandidates).not.toHaveBeenCalled()
+  it.each(['invalid', '0', '-2', '1e2', '0x1', '9007199254740992'])(
+    '잘못된 카드 주소 %s에서는 목록으로 안내한다',
+    (id) => {
+      renderPage(`/search-cards/${id}/candidates`)
+      expect(screen.getByRole('link', { name: '이전 화면' })).toHaveAttribute('href', '/home')
+      expect(screen.getByText('잘못된 수색카드예요.')).toBeInTheDocument()
+      expect(screen.getByRole('link', { name: '내 수색카드 보기' })).toHaveAttribute(
+        'href',
+        '/search-cards',
+      )
+      expect(mockedGetCandidates).not.toHaveBeenCalled()
+    },
+  )
+
+  it.each([403, 404, 410])(
+    '카드를 열 수 없으면 다시 시도 대신 내 수색카드로 안내한다 (%i)',
+    async (status) => {
+      mockedGetCandidates.mockRejectedValue(new ApiError('비공개 응답', 'COMMON4041', status))
+      renderPage('/search-cards/12/candidates')
+      expect(await screen.findByRole('link', { name: '내 수색카드 보기' })).toHaveAttribute(
+        'href',
+        '/search-cards',
+      )
+      expect(screen.queryByText('비공개 응답')).not.toBeInTheDocument()
+      expect(screen.queryByRole('switch')).not.toBeInTheDocument()
+      expect(screen.queryByRole('button', { name: '다시 시도' })).not.toBeInTheDocument()
+      expect(mockedGetCandidates).toHaveBeenCalledTimes(1)
+    },
+  )
+
+  it('재조회에서 수색카드가 사라지면 보관 중이던 목록과 수색카드 정보를 다시 쓰지 않는다', async () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    client.setQueryData(['search-cards', 'ALL', 0], { content: [{ id: 12 }] })
+    client.setQueryData(['search-card', 12], { id: 12 })
+    mockedGetCandidates
+      .mockResolvedValueOnce(pageOf([excludedCandidate]))
+      .mockRejectedValueOnce(new ApiError('삭제됨', 'COMMON4041', 404))
+    renderPage('/search-cards/12/candidates?includeExcluded=true', '/search-cards/12', client)
+    await screen.findByText('제외했던 지갑')
+    await act(async () => {
+      await client.invalidateQueries({ queryKey: ['candidates', 12] })
+    })
+    await screen.findByRole('link', { name: '내 수색카드 보기' })
+    expect(screen.queryByText('제외했던 지갑')).not.toBeInTheDocument()
+    expect(screen.getByRole('link', { name: '이전 화면' })).toHaveAttribute('href', '/search-cards')
+    expect(client.getQueryData(['search-card', 12])).toBeUndefined()
+    expect(client.getQueryData(['search-cards', 'ALL', 0])).toBeUndefined()
+  })
+
+  it('더 보기 중 카드를 볼 수 없게 되면 첫 페이지도 숨긴다', async () => {
+    const user = userEvent.setup()
+    mockedGetCandidates
+      .mockResolvedValueOnce({ ...pageOf([excludedCandidate]), hasNext: true })
+      .mockRejectedValueOnce(new ApiError('권한 없음', 'COMMON4031', 403))
+    renderPage('/search-cards/12/candidates?includeExcluded=true')
+    await user.click(await screen.findByRole('button', { name: '후보 더 보기' }))
+    await screen.findByRole('link', { name: '내 수색카드 보기' })
+    expect(screen.queryByText('제외했던 지갑')).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '다시 시도' })).not.toBeInTheDocument()
+  })
+
+  it('일시적인 목록 조회 실패는 직접 재시도할 수 있다', async () => {
+    const user = userEvent.setup()
+    mockedGetCandidates
+      .mockRejectedValueOnce(new ApiError('서버 오류', 'COMMON5001', 500))
+      .mockResolvedValueOnce(pageOf([]))
+    renderPage('/search-cards/12/candidates')
+    await user.click(await screen.findByRole('button', { name: '다시 시도' }))
+    expect(await screen.findByText('아직 표시할 후보가 없어요.')).toBeInTheDocument()
+    expect(mockedGetCandidates).toHaveBeenCalledTimes(2)
   })
 })
 

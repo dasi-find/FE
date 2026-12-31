@@ -683,6 +683,13 @@
   font-size: 15px;
 }
 
+.candidate-state a {
+  display: inline-flex;
+  align-items: center;
+  text-decoration: none;
+}
+
+.candidate-state a,
 .candidate-state button,
 .notification-state button {
   min-height: 44px;

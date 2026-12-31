@@ -1,4 +1,5 @@
-import { useInfiniteQuery } from '@tanstack/react-query'
+import { useInfiniteQuery, useQueryClient } from '@tanstack/react-query'
+import { useEffect } from 'react'
 import { Link, useLocation, useParams, useSearchParams } from 'react-router-dom'
 
 import {
@@ -6,8 +7,8 @@ import {
   type CandidateFeedbackValue,
   type CandidateSummary,
 } from '../features/candidate/api/candidateApi'
-import { useCheckingCandidates } from '../features/candidate/api/candidateCheck'
-
+import { clearUnavailableCandidate } from '../features/candidate/api/candidateCache'
+import { stopCandidateCheck, useCheckingCandidates } from '../features/candidate/api/candidateCheck'
 import {
   CandidateHeader,
   CandidateImage,
@@ -16,6 +17,10 @@ import {
   CandidateState,
 } from '../features/candidate/components/CandidatePresentation'
 import { MatchingNotice } from '../features/candidate/components/MatchingNotice'
+import {
+  isCandidateUnavailable,
+  parseCandidateRouteId,
+} from '../features/candidate/model/candidateAccess'
 import { getMatchingNotice, needsMatchingCheck } from '../features/candidate/model/matchingStatus'
 import '../styles/candidate-filter.css'
 
@@ -26,9 +31,10 @@ const feedbackLabels: Record<CandidateFeedbackValue, string> = {
 }
 
 export function CandidateListPage() {
+  const queryClient = useQueryClient()
   const { searchCardId } = useParams()
-  const parsedSearchCardId = Number(searchCardId)
-  const isValidId = Number.isSafeInteger(parsedSearchCardId) && parsedSearchCardId > 0
+  const parsedSearchCardId = parseCandidateRouteId(searchCardId)
+  const isValidId = Number.isSafeInteger(parsedSearchCardId)
   const { state } = useLocation()
   const [searchParams, setSearchParams] = useSearchParams()
   const includeExcluded = searchParams.get('includeExcluded') === 'true'
@@ -52,10 +58,19 @@ export function CandidateListPage() {
     initialPageParam: 0,
     getNextPageParam: (lastPage) => (lastPage.hasNext ? lastPage.page + 1 : undefined),
     enabled: isValidId,
+    retry: false,
   })
-  const candidates = candidateQuery.data?.pages.flatMap((page) => page.content)
-  const matchingStatus = candidateQuery.data?.pages[0].matchingStatus
+  const unavailable = isValidId && isCandidateUnavailable(candidateQuery.error)
+  const pages = unavailable || !isValidId ? undefined : candidateQuery.data?.pages
+  const candidates = pages?.flatMap((page) => page.content)
+  const matchingStatus = pages?.[0].matchingStatus
   const checking = useCheckingCandidates(parsedSearchCardId, matchingStatus)
+  useEffect(() => {
+    if (!unavailable) return
+    stopCandidateCheck(queryClient, parsedSearchCardId)
+    // The card can disappear between pages or while an older list is cached.
+    clearUnavailableCandidate(queryClient, parsedSearchCardId)
+  }, [unavailable, queryClient, parsedSearchCardId])
   const notice = getMatchingNotice(matchingStatus)
   const filterHelp = '제외한 후보가 있다면 위의 스위치를 켜서 확인해 보세요.'
   const waiting = !matchingStatus && (checking || candidateQuery.isFetching)
@@ -63,9 +78,9 @@ export function CandidateListPage() {
   return (
     <main className="candidate-shell">
       <section className="candidate-screen">
-        <CandidateHeader backTo={backTo} title="후보 목록" />
+        <CandidateHeader backTo={unavailable ? '/search-cards' : backTo} title="후보 목록" />
         <div className="candidate-page-content">
-          {isValidId && (
+          {isValidId && !unavailable && (
             <div className="candidate-list-heading candidate-filter-bar">
               {candidates && candidates.length > 0 && (
                 <div>
@@ -84,8 +99,13 @@ export function CandidateListPage() {
               </label>
             </div>
           )}
-          {!isValidId && (
-            <CandidateState title="잘못된 수색카드예요." description="홈에서 다시 선택해 주세요." />
+          {(!isValidId || unavailable) && (
+            <CandidateState
+              title={isValidId ? '이 수색카드를 열 수 없어요.' : '잘못된 수색카드예요.'}
+              description="내 수색카드에서 다른 물건의 후보를 확인해 주세요."
+              actionLabel="내 수색카드 보기"
+              actionTo="/search-cards"
+            />
           )}
           {isValidId && candidateQuery.isPending && (
             <div
@@ -98,15 +118,18 @@ export function CandidateListPage() {
               <span />
             </div>
           )}
-          {candidateQuery.isError && !candidateQuery.isFetchNextPageError && (
-            <CandidateState
-              title="후보를 불러오지 못했어요."
-              description={getErrorMessage(candidateQuery.error)}
-              actionLabel={candidateQuery.isFetching ? '불러오는 중…' : '다시 시도'}
-              onAction={() => candidateQuery.refetch()}
-              disabled={candidateQuery.isFetching}
-            />
-          )}
+          {isValidId &&
+            !unavailable &&
+            candidateQuery.isError &&
+            !candidateQuery.isFetchNextPageError && (
+              <CandidateState
+                title="후보를 불러오지 못했어요."
+                description={getErrorMessage(candidateQuery.error)}
+                actionLabel={candidateQuery.isFetching ? '불러오는 중…' : '다시 시도'}
+                onAction={() => candidateQuery.refetch()}
+                disabled={candidateQuery.isFetching}
+              />
+            )}
           {!candidateQuery.isError && candidates?.length === 0 && notice && (
             <CandidateState
               title={notice.title}

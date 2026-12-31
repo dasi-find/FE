@@ -155,6 +155,8 @@ function SearchCardDetailContent({ searchCard }: { searchCard: SearchCardDetail 
       stopCandidateCheck(queryClient, searchCard.id)
       removeSearchCardCandidates(queryClient, searchCard.id)
       queryClient.removeQueries({ queryKey: ['search-card', searchCard.id], exact: true })
+      // Card deletion cascades to its notifications, including candidate links.
+      queryClient.removeQueries({ queryKey: ['notifications'] })
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: ['search-cards'] }),
         queryClient.invalidateQueries({ queryKey: ['home-summary'] }),

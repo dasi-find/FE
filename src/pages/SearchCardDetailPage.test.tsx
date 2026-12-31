@@ -367,13 +367,16 @@ describe('SearchCardDetailPage', () => {
     expect(mockedCloseSearchCard).toHaveBeenCalledTimes(2)
   })
 
-  it('종료된 수색카드를 삭제하면 해당 후보 캐시를 제거하고 목록으로 이동한다', async () => {
+  it('종료된 수색카드를 삭제하면 후보와 알림 캐시를 제거하고 목록으로 이동한다', async () => {
     const user = userEvent.setup()
     mockedGetSearchCard.mockResolvedValue({ ...searchCard, status: 'CLOSED' })
     mockedDeleteSearchCard.mockResolvedValue(null)
     const client = renderPage('/search-cards/12')
     client.setQueryData(['candidates', 12], { pages: [] })
     client.setQueryData(['candidate', 301], { searchCardId: 12 })
+    client.setQueryData(['notifications', 'ALL', 0], { content: [{ id: 7 }] })
+    client.setQueryData(['notifications', 'UNREAD', 1], { content: [{ id: 8 }] })
+    client.setQueryData(['notifications', 'unread-count'], { unreadCount: 1 })
 
     await user.click(await screen.findByRole('button', { name: '수색카드 삭제' }))
     expect(screen.getByRole('dialog', { name: '수색카드를 삭제할까요?' })).toBeInTheDocument()
@@ -383,6 +386,7 @@ describe('SearchCardDetailPage', () => {
     expect(mockedDeleteSearchCard).toHaveBeenCalledWith(12)
     expect(client.getQueryData(['candidates', 12])).toBeUndefined()
     expect(client.getQueryData(['candidate', 301])).toBeUndefined()
+    expect(client.getQueriesData({ queryKey: ['notifications'] })).toHaveLength(0)
   })
 
   it('수색카드 삭제 실패를 알리고 다시 시도할 수 있다', async () => {

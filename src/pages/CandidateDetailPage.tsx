@@ -3,7 +3,6 @@ import { ArrowUpRight, Check, LoaderCircle, Undo2 } from 'lucide-react'
 import { useEffect, type ReactNode } from 'react'
 import { useLocation, useParams } from 'react-router-dom'
 
-import { ApiError } from '../api/apiError'
 import { getCurrentUser } from '../features/auth/model/authSessionStore'
 import {
   clearCandidateFeedback,
@@ -13,6 +12,11 @@ import {
   type CandidateFeedback,
   type CandidateFeedbackValue,
 } from '../features/candidate/api/candidateApi'
+import {
+  isCandidateUnavailable,
+  parseCandidateRouteId,
+} from '../features/candidate/model/candidateAccess'
+import { UnavailableCandidate } from '../features/candidate/components/UnavailableCandidate'
 import { updateFeedbackCache } from '../features/candidate/api/candidateCache'
 import { CandidateEvidencePanel } from '../features/candidate/components/CandidateEvidencePanel'
 import {
@@ -42,32 +46,40 @@ const feedbackOptions: Array<{
 ]
 
 export function CandidateDetailPage() {
-  const queryClient = useQueryClient()
   const { candidateId } = useParams()
+  return (
+    <CandidateScreen key={candidateId} parsedCandidateId={parseCandidateRouteId(candidateId)} />
+  )
+}
+
+function CandidateScreen({ parsedCandidateId }: { parsedCandidateId: number }) {
+  const queryClient = useQueryClient()
   const { state } = useLocation()
-  const parsedCandidateId = Number(candidateId)
-  const isValidId = Number.isSafeInteger(parsedCandidateId) && parsedCandidateId > 0
+  const isValidId = Number.isSafeInteger(parsedCandidateId)
   const candidateQuery = useQuery({
     queryKey: ['candidate', parsedCandidateId],
     queryFn: () => getCandidateDetail(parsedCandidateId),
     enabled: isValidId,
+    // The home screen may have prefetched this candidate before custody ended.
+    refetchOnMount: 'always',
+    retry: false,
   })
   const { data, error } = candidateQuery
-  const unavailable = error instanceof ApiError && (error.status === 403 || error.status === 404)
-  const candidate = unavailable ? undefined : data
   const searchCardId = data?.searchCardId
-  const from = state?.from
-  const backTo =
-    from === '/notifications' ||
-    from === '/home' ||
-    (typeof from === 'string' &&
-      /^\/search-cards\/\d+\/candidates(?:\?includeExcluded=true)?$/.test(from))
-      ? from
-      : searchCardId
-        ? `/search-cards/${searchCardId}/candidates`
-        : '/home'
-
   const userId = getCurrentUser()?.id
+  const view = useMutation({
+    mutationFn: () => markCandidateViewed(parsedCandidateId),
+    onSuccess: () => {
+      if (searchCardId && getCurrentUser()?.id === userId)
+        return refreshCandidateSummaries(queryClient, searchCardId)
+    },
+  })
+  const { mutate: markViewed, isIdle } = view
+  const verified = candidateQuery.isFetchedAfterMount && candidateQuery.isSuccess
+  useEffect(() => {
+    if (verified && isIdle && searchCardId) markViewed()
+  }, [verified, isIdle, markViewed, searchCardId])
+
   const feedbackMutation = useMutation({
     mutationFn: ({ feedback }: { feedback: CandidateFeedback; wasExcluded: boolean }) =>
       feedback === null
@@ -91,32 +103,49 @@ export function CandidateDetailPage() {
   const restored =
     feedbackMutation.variables?.wasExcluded && feedbackMutation.data?.isExcluded === false
 
-  useEffect(() => {
-    if (!searchCardId) return
-    void markCandidateViewed(parsedCandidateId)
-      .then(() => refreshCandidateSummaries(queryClient, searchCardId))
-      .catch(() => undefined)
-  }, [searchCardId, parsedCandidateId, queryClient])
+  const unavailable = [error, view.error, feedbackMutation.error].find(isCandidateUnavailable)
+  const candidate = !unavailable && (verified || !isIdle) ? data : undefined
+  const from = state?.from
+  const listMatch =
+    typeof from === 'string'
+      ? /^\/search-cards\/([1-9]\d*)\/candidates(?:\?includeExcluded=true)?$/.exec(from)
+      : null
+  const backTo =
+    from === '/notifications' || from === '/home' || (listMatch && !unavailable && isValidId)
+      ? from
+      : candidate
+        ? '/search-cards/' + candidate.searchCardId + '/candidates'
+        : '/search-cards'
+
+  const reopen = async () => {
+    await candidateQuery.refetch()
+    view.reset()
+    feedbackMutation.reset()
+  }
 
   return (
     <main className="candidate-shell">
       <section className="candidate-screen">
         <CandidateHeader backTo={backTo} returnTo={state?.listBackTo} title="후보 상세" />
         <div className="candidate-page-content candidate-detail-content">
-          {!isValidId && (
-            <CandidateState
-              title="잘못된 후보예요."
-              description="후보 목록에서 다시 선택해 주세요."
+          {(!isValidId || unavailable) && (
+            <UnavailableCandidate
+              key={candidateQuery.errorUpdateCount}
+              candidateId={parsedCandidateId}
+              status={unavailable?.status}
+              cachedCardId={searchCardId ?? parseCandidateRouteId(listMatch?.[1])}
+              onReopen={reopen}
+              reopening={candidateQuery.isFetching}
             />
           )}
-          {isValidId && candidateQuery.isPending && (
+          {isValidId && !unavailable && !candidate && !candidateQuery.isError && (
             <div
               className="candidate-detail-loading"
               aria-label="후보 상세를 불러오는 중"
               aria-busy="true"
             />
           )}
-          {candidateQuery.isError && !candidate && (
+          {candidateQuery.isError && !unavailable && !candidate && (
             <CandidateState
               title="후보 정보를 불러오지 못했어요."
               description={getErrorMessage(candidateQuery.error)}

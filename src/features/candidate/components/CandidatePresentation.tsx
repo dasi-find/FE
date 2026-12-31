@@ -1,5 +1,6 @@
 import { ChevronLeft, CircleAlert, ImageOff, Info, Search } from 'lucide-react'
 import { useState } from 'react'
+import { Link } from 'react-router-dom'
 
 import { BackLink } from '../../../app/router/BackLink'
 
@@ -77,21 +78,28 @@ export function CandidateState({
   title,
   description,
   actionLabel,
+  actionTo,
   onAction,
   disabled,
 }: {
   title: string
   description: string
   actionLabel?: string
+  actionTo?: string
   onAction?: () => void
   disabled?: boolean
 }) {
-  const Icon = onAction ? CircleAlert : Search
+  const Icon = onAction || actionTo ? CircleAlert : Search
   return (
-    <div className="candidate-state" role={onAction ? 'alert' : 'status'}>
+    <div className="candidate-state" role={onAction || actionTo ? 'alert' : 'status'}>
       <Icon size={40} strokeWidth={1.7} aria-hidden="true" />
       <h2>{title}</h2>
       <p>{description}</p>
+      {actionLabel && actionTo && (
+        <Link to={actionTo} replace viewTransition>
+          {actionLabel}
+        </Link>
+      )}
       {actionLabel && onAction && (
         <button type="button" onClick={onAction} disabled={disabled}>
           {actionLabel}
