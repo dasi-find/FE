@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { render, screen } from '@testing-library/react'
+import { act, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -83,6 +83,43 @@ describe('HomePage', () => {
       '읽지 않은 알림 2개',
     )
     expect(screen.getByRole('link', { name: /알림/ })).toHaveAttribute('href', '/notifications')
+  })
+
+  it('비교 중인 카드를 후보 없음과 구분하고 한 화면에서 제한된 횟수만 갱신한다', async () => {
+    mockedGetHomeSummary.mockResolvedValue({
+      ...populatedHome,
+      activeSearchCards: [
+        {
+          ...populatedHome.activeSearchCards[0],
+          bestCandidateScore: null,
+          matchingStatus: 'RUNNING',
+        },
+      ],
+      newCandidates: [],
+    })
+    vi.useFakeTimers()
+    try {
+      renderHome()
+      await act(async () => vi.advanceTimersByTimeAsync(100))
+      expect(screen.getByText('비교 중')).toBeInTheDocument()
+      expect(screen.queryByText('아직 후보가 없어요')).not.toBeInTheDocument()
+      await act(async () => vi.advanceTimersByTimeAsync(180_000))
+      expect(mockedGetHomeSummary).toHaveBeenCalledTimes(6)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('모든 비교가 실패했다면 수색 진행 안내 대신 재시도 안내를 표시한다', async () => {
+    mockedGetHomeSummary.mockResolvedValue({
+      ...populatedHome,
+      activeSearchCards: [{ ...populatedHome.activeSearchCards[0], matchingStatus: 'FAILED' }],
+      newCandidates: [],
+    })
+    renderHome()
+    expect(await screen.findByText('습득물 비교에 실패했어요.')).toBeInTheDocument()
+    expect(screen.getByText(/자동으로 다시 비교해요/)).toBeInTheDocument()
+    expect(screen.queryByText('계속 수색하고 있어요')).not.toBeInTheDocument()
   })
 
   it('수색과 후보가 없을 때 다음 행동을 안내한다', async () => {

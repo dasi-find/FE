@@ -4,11 +4,13 @@ import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { ApiError } from '../api/apiError'
 import {
   createSearchCard,
   deleteSearchCardImage,
   getSearchCard,
   getSearchCardAnalysis,
+  requestManualSearchCardAnalysis,
   requestSearchCardAnalysis,
   uploadSearchCardImage,
   type SearchCardDetail,
@@ -20,6 +22,7 @@ vi.mock('../features/searchCard/api/searchCardApi', () => ({
   deleteSearchCardImage: vi.fn(),
   getSearchCard: vi.fn(),
   getSearchCardAnalysis: vi.fn(),
+  requestManualSearchCardAnalysis: vi.fn(),
   requestSearchCardAnalysis: vi.fn(),
   createSearchCard: vi.fn(),
 }))
@@ -58,6 +61,7 @@ const mockedDeleteImage = vi.mocked(deleteSearchCardImage)
 const mockedGetCard = vi.mocked(getSearchCard)
 const mockedGetAnalysis = vi.mocked(getSearchCardAnalysis)
 const mockedAnalysis = vi.mocked(requestSearchCardAnalysis)
+const mockedManual = vi.mocked(requestManualSearchCardAnalysis)
 const mockedCreate = vi.mocked(createSearchCard)
 
 const textAnalysis = {
@@ -72,7 +76,7 @@ const textAnalysis = {
   modelVersion: 'text-rules-v1',
 }
 
-async function reviewCard(user: ReturnType<typeof userEvent.setup>, files: File[] = []) {
+async function fillCard(user: ReturnType<typeof userEvent.setup>, files: File[] = []) {
   const client = renderPage()
   await user.click(screen.getByRole('button', { name: '지갑' }))
   await user.type(screen.getByLabelText('물품명'), '카드지갑')
@@ -84,6 +88,11 @@ async function reviewCard(user: ReturnType<typeof userEvent.setup>, files: File[
   await user.type(screen.getByLabelText('날짜'), '2026-08-17')
   await user.type(screen.getByLabelText('장소명'), '판교역')
   await user.click(screen.getByRole('button', { name: '테스트 장소 선택' }))
+  return client
+}
+
+async function reviewCard(user: ReturnType<typeof userEvent.setup>, files: File[] = []) {
+  const client = await fillCard(user, files)
   await user.click(screen.getByRole('button', { name: '입력 내용 확인하기' }))
   await screen.findByRole('heading', { name: '특징을 정리했어요.' })
   return client
@@ -96,6 +105,12 @@ describe('NewSearchCardPage', () => {
     mockedGetCard.mockReset()
     mockedGetAnalysis.mockReset()
     mockedAnalysis.mockReset()
+    mockedManual.mockReset().mockResolvedValue({
+      ...textAnalysis,
+      analysisId: 912,
+      modelVersion: 'manual-v1',
+      materials: [],
+    })
     mockedCreate.mockReset().mockResolvedValue({
       searchCardId: 12,
       status: 'ACTIVE',
@@ -261,6 +276,48 @@ describe('NewSearchCardPage', () => {
     }
   })
 
+  it('비교 대기·실행·실패 후 재시도·후보 없음을 구분하고 카드를 다시 등록하지 않는다', async () => {
+    const user = userEvent.setup()
+    const client = await fillCard(user)
+    await user.click(screen.getByRole('button', { name: '분석 없이 직접 확인' }))
+    mockedCreate.mockResolvedValueOnce({
+      searchCardId: 12,
+      status: 'ACTIVE',
+      matchingStatus: 'QUEUED',
+      searchExpiresAt: '2026-09-16T23:59:59',
+      initialCandidateCount: 0,
+    })
+    const card = { id: 12, status: 'ACTIVE', candidateCount: 0 } as SearchCardDetail
+    mockedGetCard
+      .mockResolvedValueOnce({ ...card, matchingStatus: 'RUNNING' })
+      .mockResolvedValueOnce({ ...card, matchingStatus: 'FAILED' })
+      .mockResolvedValueOnce({ ...card, matchingStatus: 'NO_CANDIDATES' })
+    vi.useFakeTimers()
+    try {
+      await act(async () => {
+        fireEvent.click(screen.getByRole('button', { name: '이 내용으로 수색 시작' }))
+      })
+      expect(screen.getByRole('status')).toHaveTextContent('비교를 기다리고 있어요')
+      await act(async () => vi.advanceTimersByTimeAsync(1005))
+      expect(screen.getByRole('status')).toHaveTextContent('비교하고 있어요')
+      await act(async () => vi.advanceTimersByTimeAsync(2005))
+      expect(screen.getByRole('status')).toHaveTextContent('실패')
+      expect(screen.getByRole('status')).toHaveTextContent('자동으로 다시 비교')
+      await act(async () => vi.advanceTimersByTimeAsync(4005))
+      expect(screen.getByRole('status')).toHaveTextContent('아직 추천 후보가 없어요')
+      expect(screen.getByRole('link', { name: '등록한 수색카드 보기' })).toHaveAttribute(
+        'href',
+        '/search-cards/12',
+      )
+      await act(async () => vi.advanceTimersByTimeAsync(15000))
+      expect(mockedGetCard).toHaveBeenCalledTimes(3)
+      expect(mockedCreate).toHaveBeenCalledOnce()
+    } finally {
+      client.clear()
+      vi.useRealTimers()
+    }
+  })
+
   it('사진 없이 분석한 원문을 유지하고 확인 화면에서 수정한 값으로 등록한다', async () => {
     const user = userEvent.setup()
     mockedAnalysis.mockResolvedValue(textAnalysis)
@@ -364,7 +421,117 @@ describe('NewSearchCardPage', () => {
     )
   })
 
-  it('재분석 실패 후 다시 시도하면 기존 사진을 보존하고 추가한 사진만 다시 올린다', async () => {
+  it('분석을 거치지 않고 사진 없이 입력을 확인하고 수정해서 등록할 수 있다', async () => {
+    const user = userEvent.setup()
+    const client = await fillCard(user)
+    await user.click(screen.getByRole('button', { name: '분석 없이 직접 확인' }))
+    expect(
+      await screen.findByRole('heading', { name: '입력 내용을 확인해 주세요.' }),
+    ).toBeInTheDocument()
+    expect(screen.queryByText('원래 분석 결과 보기')).not.toBeInTheDocument()
+    expect(screen.getByLabelText('기억나는 특징')).toHaveValue(textAnalysis.features[0])
+    await user.clear(screen.getByLabelText('기억나는 특징'))
+    await user.click(screen.getByRole('button', { name: '이 내용으로 수색 시작' }))
+    expect(screen.getByText('기억나는 특징을 입력해 주세요.')).toBeInTheDocument()
+    expect(mockedManual).not.toHaveBeenCalled()
+    expect(mockedCreate).not.toHaveBeenCalled()
+    await user.type(screen.getByLabelText('기억나는 특징'), '흰색 장식')
+    await user.type(screen.getByLabelText('재질 (선택)'), '천')
+    await user.click(screen.getByRole('button', { name: '이 내용으로 수색 시작' }))
+    await screen.findByRole('link', { name: '등록한 수색카드 보기' })
+    expect(mockedUpload).not.toHaveBeenCalled()
+    expect(mockedAnalysis).not.toHaveBeenCalled()
+    expect(mockedManual).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ imageIds: [], featureDescription: '흰색 장식' }),
+    )
+    expect(mockedCreate).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        analysisId: 912,
+        imageIds: [],
+        material: '천',
+        featureDescription: '흰색 장식',
+      }),
+    )
+    client.clear()
+  })
+
+  it('직접 등록 응답 유실 후 같은 ID로만 재시도하고 409 응답 시 목록에서 확인하도록 안내한다', async () => {
+    const user = userEvent.setup()
+    mockedUpload.mockResolvedValue({ imageId: 501, imageUrl: '/a', imageType: 'ACTUAL' })
+    mockedCreate
+      .mockRejectedValueOnce(new ApiError('응답 시간 초과', 'NETWORK_ERROR'))
+      .mockRejectedValueOnce(new ApiError('동일한 요청이 중복되었습니다.', 'COMMON4091', 409))
+    const client = await fillCard(user, [new File(['a'], 'front.png', { type: 'image/png' })])
+    const seedCaches = () => {
+      client.setQueryData(['home-summary'], {})
+      client.setQueryData(['search-cards', 'ALL', 0], {})
+    }
+    const checkUnconfirmed = () => {
+      expect(screen.getByRole('alert')).toHaveTextContent('이미 등록되었을 수 있어요')
+      expect(screen.getByRole('link', { name: '내 수색카드 확인' })).toHaveAttribute(
+        'href',
+        '/search-cards',
+      )
+      expect(screen.getByRole('button', { name: '이전 단계' })).toBeDisabled()
+      expect(screen.getByLabelText('물품명')).toBeDisabled()
+      expect(screen.queryByRole('button', { name: '사진·분실 정보 수정' })).not.toBeInTheDocument()
+      expect(client.getQueryState(['home-summary'])?.isInvalidated).toBe(true)
+      expect(client.getQueryState(['search-cards', 'ALL', 0])?.isInvalidated).toBe(true)
+    }
+    seedCaches()
+    await user.click(screen.getByRole('button', { name: '분석 없이 직접 확인' }))
+    await user.click(await screen.findByRole('button', { name: '이 내용으로 수색 시작' }))
+    await screen.findByRole('alert')
+    checkUnconfirmed()
+    expect(screen.queryByText('원래 분석 결과 보기')).not.toBeInTheDocument()
+    seedCaches()
+    await user.click(screen.getByRole('button', { name: '같은 내용으로 다시 시도' }))
+    await screen.findByRole('alert')
+    checkUnconfirmed()
+    expect(
+      screen.queryByRole('button', { name: '같은 내용으로 다시 시도' }),
+    ).not.toBeInTheDocument()
+    expect(screen.queryByText('수색카드를 등록했어요.')).not.toBeInTheDocument()
+    expect(mockedUpload).toHaveBeenCalledOnce()
+    expect(mockedDeleteImage).not.toHaveBeenCalled()
+    expect(mockedManual).toHaveBeenCalledOnce()
+    expect(mockedCreate).toHaveBeenCalledTimes(2)
+    expect(mockedCreate.mock.calls[0][0]).toEqual(mockedCreate.mock.calls[1][0])
+    client.clear()
+  })
+
+  it('분석 후 서버 오류가 나도 분석을 다시 받지 않고 같은 요청으로 등록할 수 있다', async () => {
+    const user = userEvent.setup()
+    mockedAnalysis.mockResolvedValue(textAnalysis)
+    mockedCreate.mockRejectedValueOnce(new ApiError('서버 오류', 'COMMON5001', 500))
+    const client = await reviewCard(user)
+    await user.click(screen.getByRole('button', { name: '이 내용으로 수색 시작' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('이미 등록되었을 수 있어요')
+    expect(screen.getByRole('button', { name: '이전 단계' })).toBeDisabled()
+    expect(
+      screen.getByRole('button', { name: '최신 분석 결과 불러오기', hidden: true }),
+    ).toBeDisabled()
+    await user.click(screen.getByRole('button', { name: '같은 내용으로 다시 시도' }))
+    await screen.findByRole('link', { name: '등록한 수색카드 보기' })
+    expect(mockedAnalysis).toHaveBeenCalledOnce()
+    expect(mockedCreate.mock.calls[0][0]).toEqual(mockedCreate.mock.calls[1][0])
+    client.clear()
+  })
+
+  it('직접 입력 준비 단계의 오류는 카드 등록 실패로 취급하지 않는다', async () => {
+    const user = userEvent.setup()
+    mockedManual.mockRejectedValueOnce(new ApiError('서버 오류', 'COMMON5001', 500))
+    const client = await fillCard(user)
+    await user.click(screen.getByRole('button', { name: '분석 없이 직접 확인' }))
+    await user.click(await screen.findByRole('button', { name: '이 내용으로 수색 시작' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('서버 오류')
+    expect(screen.getByRole('button', { name: '이전 단계' })).toBeEnabled()
+    expect(screen.getByRole('button', { name: '사진·분실 정보 수정' })).toBeEnabled()
+    expect(mockedCreate).not.toHaveBeenCalled()
+    client.clear()
+  })
+
+  it('재분석에 실패해도 기존 사진과 추가한 사진을 다시 올리지 않는다', async () => {
     const user = userEvent.setup()
     mockedAnalysis
       .mockResolvedValueOnce(textAnalysis)
@@ -373,7 +540,6 @@ describe('NewSearchCardPage', () => {
     mockedUpload
       .mockResolvedValueOnce({ imageId: 501, imageUrl: '/a', imageType: 'ACTUAL' })
       .mockResolvedValueOnce({ imageId: 502, imageUrl: '/b', imageType: 'ACTUAL' })
-      .mockResolvedValueOnce({ imageId: 503, imageUrl: '/c', imageType: 'ACTUAL' })
     mockedDeleteImage.mockResolvedValue(null)
     const front = new File(['a'], 'front.png', { type: 'image/png' })
     const back = new File(['b'], 'back.png', { type: 'image/png' })
@@ -383,18 +549,18 @@ describe('NewSearchCardPage', () => {
     await user.click(screen.getByRole('button', { name: '다음' }))
     await user.click(screen.getByRole('button', { name: '입력 내용 확인하기' }))
     expect(await screen.findByRole('alert')).toHaveTextContent('분석 서버에 연결하지 못했어요.')
-    expect(mockedDeleteImage).toHaveBeenCalledWith(502)
+    expect(mockedDeleteImage).not.toHaveBeenCalled()
     await user.click(screen.getByRole('button', { name: '입력 내용 확인하기' }))
     await user.click(await screen.findByRole('button', { name: '이 내용으로 수색 시작' }))
     await screen.findByRole('link', { name: '등록한 수색카드 보기' })
-    expect(mockedDeleteImage).toHaveBeenCalledOnce()
-    expect(mockedUpload.mock.calls.map(([file]) => file)).toEqual([front, back, back])
+    expect(mockedDeleteImage).not.toHaveBeenCalled()
+    expect(mockedUpload.mock.calls.map(([file]) => file)).toEqual([front, back])
     expect(mockedCreate).toHaveBeenCalledWith(
-      expect.objectContaining({ imageIds: [501, 503], analysisId: 812 }),
+      expect.objectContaining({ imageIds: [501, 502], analysisId: 812 }),
     )
   })
 
-  it('이미지 업로드 후 분석이 실패하면 업로드된 이미지를 정리한다', async () => {
+  it('분석 실패 시 사진과 입력을 유지해서 분석 없이 등록할 수 있다', async () => {
     const user = userEvent.setup()
     mockedUpload.mockResolvedValue({
       imageId: 501,
@@ -422,10 +588,20 @@ describe('NewSearchCardPage', () => {
     await user.click(screen.getByRole('button', { name: '입력 내용 확인하기' }))
 
     expect(await screen.findByRole('alert')).toHaveTextContent('분석 서버에 연결하지 못했어요.')
-    expect(mockedDeleteImage).toHaveBeenCalledWith(501)
+    expect(screen.getByRole('alert')).toHaveTextContent('분석 없이')
+    await user.click(screen.getByRole('button', { name: '분석 없이 직접 확인' }))
+    await user.click(await screen.findByRole('button', { name: '이 내용으로 수색 시작' }))
+    await screen.findByRole('link', { name: '등록한 수색카드 보기' })
+    expect(mockedUpload).toHaveBeenCalledOnce()
+    expect(mockedDeleteImage).not.toHaveBeenCalled()
+    expect(mockedAnalysis).toHaveBeenCalledOnce()
+    expect(mockedManual).toHaveBeenCalledExactlyOnceWith(mockedAnalysis.mock.calls[0][0])
+    expect(mockedCreate).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ analysisId: 912, imageIds: [501], itemName: '남색 카드지갑' }),
+    )
   })
 
-  it('여러 이미지 중 일부 업로드가 실패하면 성공한 이미지만 정리한다', async () => {
+  it('사진 업로드가 일부 실패하면 실패한 사진만 다시 올리고 순서를 유지한다', async () => {
     const user = userEvent.setup()
     mockedUpload
       .mockResolvedValueOnce({
@@ -434,6 +610,7 @@ describe('NewSearchCardPage', () => {
         imageType: 'ACTUAL',
       })
       .mockRejectedValueOnce(new Error('두 번째 사진을 올리지 못했어요.'))
+      .mockResolvedValueOnce({ imageId: 502, imageUrl: '/back.jpg', imageType: 'ACTUAL' })
     mockedDeleteImage.mockResolvedValue(null)
     renderPage()
 
@@ -454,8 +631,16 @@ describe('NewSearchCardPage', () => {
     await user.click(screen.getByRole('button', { name: '입력 내용 확인하기' }))
 
     expect(await screen.findByRole('alert')).toHaveTextContent('두 번째 사진을 올리지 못했어요.')
-    expect(mockedDeleteImage).toHaveBeenCalledTimes(1)
-    expect(mockedDeleteImage).toHaveBeenCalledWith(501)
+    expect(mockedDeleteImage).not.toHaveBeenCalled()
+    await user.click(screen.getByRole('button', { name: '분석 없이 직접 확인' }))
+    await user.click(await screen.findByRole('button', { name: '이 내용으로 수색 시작' }))
+    await screen.findByRole('link', { name: '등록한 수색카드 보기' })
+    expect(mockedUpload.mock.calls.map(([file]) => file.name)).toEqual([
+      'wallet-front.png',
+      'wallet-back.png',
+      'wallet-back.png',
+    ])
+    expect(mockedCreate).toHaveBeenCalledWith(expect.objectContaining({ imageIds: [501, 502] }))
     expect(mockedAnalysis).not.toHaveBeenCalled()
   })
 

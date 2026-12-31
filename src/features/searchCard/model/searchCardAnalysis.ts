@@ -6,7 +6,11 @@ export function isTextAnalysis(analysis: AnalysisSummary) {
   return analysis.modelVersion === 'text-rules-v1'
 }
 
+export function isManualAnalysis(analysis: AnalysisSummary) {
+  return analysis.modelVersion === 'manual-v1'
+}
+
 export function formatAnalysisFeatures(analysis: AnalysisSummary) {
-  // The text analyzer splits long descriptions only to satisfy the per-field length limit.
-  return analysis.features.join(isTextAnalysis(analysis) ? '' : ' · ')
+  // Both formats split long descriptions only to satisfy the per-field length limit.
+  return analysis.features.join(isTextAnalysis(analysis) || isManualAnalysis(analysis) ? '' : ' · ')
 }

@@ -1,6 +1,6 @@
-import type { QueryClient } from '@tanstack/react-query'
+import type { InfiniteData, QueryClient, QueryFilters } from '@tanstack/react-query'
 
-import type { CandidateDetail, CandidateFeedbackResult } from './candidateApi'
+import type { CandidateDetail, CandidateFeedbackResult, CandidatePage } from './candidateApi'
 
 function belongsToCard(data: unknown, searchCardId: number) {
   return (
@@ -11,13 +11,33 @@ function belongsToCard(data: unknown, searchCardId: number) {
   )
 }
 
-export function removeSearchCardCandidates(client: QueryClient, searchCardId: number) {
-  client.removeQueries({ queryKey: ['candidates', searchCardId] })
+export function candidateDetailsForCard(searchCardId: number): QueryFilters {
   // Detail keys contain the candidate ID, so match the card in the cached response.
-  client.removeQueries({
+  return {
     queryKey: ['candidate'],
     predicate: ({ state }) => belongsToCard(state.data, searchCardId),
-  })
+  }
+}
+
+export function removeSearchCardCandidates(client: QueryClient, searchCardId: number) {
+  client.removeQueries({ queryKey: ['candidates', searchCardId] })
+  client.removeQueries(candidateDetailsForCard(searchCardId))
+}
+
+export async function deactivateCandidateLists(client: QueryClient, searchCardId: number) {
+  const lists = { queryKey: ['candidates', searchCardId] }
+  await client.cancelQueries(lists)
+  // Inactive lists retain their data until opened. Prevent a stale page from
+  // restarting checks before the first post-close response arrives.
+  client.setQueriesData<InfiniteData<CandidatePage>>(
+    lists,
+    (current) =>
+      current && {
+        ...current,
+        pages: current.pages.map((page) => ({ ...page, matchingStatus: 'INACTIVE' })),
+      },
+  )
+  await client.invalidateQueries(lists)
 }
 
 export function updateFeedbackCache(

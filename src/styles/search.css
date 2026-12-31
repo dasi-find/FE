@@ -223,6 +223,12 @@
   z-index: 2;
   background: linear-gradient(to bottom, transparent, var(--surface) 12px);
 }
+.search-wizard-footer > p {
+  justify-self: center;
+  margin: 0 0 6px;
+  text-align: center;
+  text-wrap: balance;
+}
 .search-wizard-header::before,
 .search-wizard-screen > .search-wizard-footer::after {
   content: '';

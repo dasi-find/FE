@@ -74,6 +74,20 @@ describe('SearchCardListPage', () => {
     expect(screen.getByText('2페이지')).toBeInTheDocument()
   })
 
+  it('내 수색카드에서 비교 대기와 비교를 마친 빈 결과를 구분한다', async () => {
+    const card = { ...populatedPage.content[0], unreadCandidateCount: 0, bestCandidateScore: null }
+    mockedGetSearchCards.mockResolvedValue({
+      ...populatedPage,
+      content: [
+        { ...card, matchingStatus: 'QUEUED' },
+        { ...card, id: 13, matchingStatus: 'NO_CANDIDATES' },
+      ],
+    })
+    renderPage()
+    expect(await screen.findByText('비교 대기 중')).toBeInTheDocument()
+    expect(screen.getByText('비교 완료 · 후보 없음')).toBeInTheDocument()
+  })
+
   it.each(['남색 카드지갑', '후보 보기'])(
     '%s 선택 후 뒤로 가면 필터와 페이지를 복원한다',
     async (link) => {

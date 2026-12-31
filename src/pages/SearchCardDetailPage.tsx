@@ -4,8 +4,13 @@ import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom'
 
 import { BackLink } from '../app/router/BackLink'
-import { removeSearchCardCandidates } from '../features/candidate/api/candidateCache'
+import {
+  deactivateCandidateLists,
+  removeSearchCardCandidates,
+} from '../features/candidate/api/candidateCache'
 import { stopCandidateCheck, useCheckingCandidates } from '../features/candidate/api/candidateCheck'
+import { MatchingNotice } from '../features/candidate/components/MatchingNotice'
+import { needsMatchingCheck } from '../features/candidate/model/matchingStatus'
 import {
   closeSearchCard,
   deleteSearchCard,
@@ -17,6 +22,7 @@ import {
 import { SearchPhoto, SearchStatus } from '../features/searchCard/components/SearchCardSummary'
 import {
   formatAnalysisFeatures,
+  isManualAnalysis,
   isTextAnalysis,
 } from '../features/searchCard/model/searchCardAnalysis'
 import { categoryOptions } from '../features/searchCard/model/searchCardDraft'
@@ -111,32 +117,35 @@ function SearchCardDetailContent({ searchCard }: { searchCard: SearchCardDetail 
   const { analysis, candidateCount, unreadCandidateCount } = searchCard
   const showUnread = candidateCount == null && unreadCandidateCount != null
   const count = candidateCount ?? unreadCandidateCount
-  const checking = useCheckingCandidates(searchCard.id)
+  const matchingStatus = searchCard.status === 'ACTIVE' ? searchCard.matchingStatus : undefined
+  const checking = useCheckingCandidates(searchCard.id, matchingStatus)
+  const awaitingCount = needsMatchingCheck(matchingStatus) || matchingStatus === 'UNKNOWN'
+
+  async function finishSearch(status: 'CLOSED' | 'FOUND') {
+    const queryKey = ['search-card', searchCard.id]
+    stopCandidateCheck(queryClient, searchCard.id)
+    await queryClient.cancelQueries({ queryKey, exact: true })
+    queryClient.setQueryData<SearchCardDetail>(queryKey, (current) =>
+      current ? { ...current, status, matchingStatus: 'INACTIVE' } : current,
+    )
+    await Promise.all([
+      deactivateCandidateLists(queryClient, searchCard.id),
+      queryClient.invalidateQueries({ queryKey: ['search-cards'] }),
+      queryClient.invalidateQueries({ queryKey: ['home-summary'] }),
+    ])
+  }
+
   const closeMutation = useMutation({
     mutationFn: () => closeSearchCard(searchCard.id),
     onSuccess: async (closedSearchCard) => {
-      stopCandidateCheck(queryClient, searchCard.id)
-      queryClient.setQueryData<SearchCardDetail>(['search-card', searchCard.id], (current) =>
-        current ? { ...current, status: closedSearchCard.status } : current,
-      )
-      await Promise.all([
-        queryClient.invalidateQueries({ queryKey: ['search-cards'] }),
-        queryClient.invalidateQueries({ queryKey: ['home-summary'] }),
-      ])
+      await finishSearch(closedSearchCard.status)
       setIsCloseDialogOpen(false)
     },
   })
   const foundMutation = useMutation({
     mutationFn: (reason: FoundReason) => markSearchCardFound(searchCard.id, reason),
     onSuccess: async (foundSearchCard) => {
-      stopCandidateCheck(queryClient, searchCard.id)
-      queryClient.setQueryData<SearchCardDetail>(['search-card', searchCard.id], (current) =>
-        current ? { ...current, status: foundSearchCard.status } : current,
-      )
-      await Promise.all([
-        queryClient.invalidateQueries({ queryKey: ['search-cards'] }),
-        queryClient.invalidateQueries({ queryKey: ['home-summary'] }),
-      ])
+      await finishSearch(foundSearchCard.status)
       setIsFoundDialogOpen(false)
     },
   })
@@ -183,9 +192,9 @@ function SearchCardDetailContent({ searchCard }: { searchCard: SearchCardDetail 
         <div>
           <span>{showUnread ? '미확인 후보' : '전체 후보'}</span>
           <strong aria-live="polite">
-            {checking && !count && searchCard.status === 'ACTIVE'
+            {!count && !matchingStatus && checking && searchCard.status === 'ACTIVE'
               ? '확인 중'
-              : count == null
+              : count == null || (!count && awaitingCount)
                 ? '—'
                 : `${count}개`}
           </strong>
@@ -196,6 +205,7 @@ function SearchCardDetailContent({ searchCard }: { searchCard: SearchCardDetail 
         </div>
       </div>
 
+      <MatchingNotice status={matchingStatus} />
       <Link
         viewTransition
         className="search-card-candidate-link"
@@ -245,26 +255,31 @@ function SearchCardDetailContent({ searchCard }: { searchCard: SearchCardDetail 
         </p>
       </DetailSection>
 
-      <DetailSection
-        title={
-          analysis && isTextAnalysis(analysis) ? '입력 당시의 텍스트 분석 결과' : 'AI 분석 결과'
-        }
-      >
-        {analysis ? (
-          <dl className="search-card-detail-grid">
-            {analysis.itemName && <DetailRow label="분석 종류" value={analysis.itemName} />}
-            {analysis.colors && (
-              <DetailRow label="분석 색상" value={analysis.colors.join(' · ') || '정보 없음'} />
-            )}
-            <DetailRow label="추출 특징" value={formatAnalysisFeatures(analysis) || '정보 없음'} />
-            {analysis.ocrText !== undefined && (
-              <DetailRow label="추출 문자" value={analysis.ocrText || '정보 없음'} />
-            )}
-          </dl>
-        ) : (
-          <p className="search-card-detail-description">저장된 AI 분석 결과가 없어요.</p>
-        )}
-      </DetailSection>
+      {(!analysis || !isManualAnalysis(analysis)) && (
+        <DetailSection
+          title={
+            analysis && isTextAnalysis(analysis) ? '입력 당시의 텍스트 분석 결과' : 'AI 분석 결과'
+          }
+        >
+          {analysis ? (
+            <dl className="search-card-detail-grid">
+              {analysis.itemName && <DetailRow label="분석 종류" value={analysis.itemName} />}
+              {analysis.colors && (
+                <DetailRow label="분석 색상" value={analysis.colors.join(' · ') || '정보 없음'} />
+              )}
+              <DetailRow
+                label="추출 특징"
+                value={formatAnalysisFeatures(analysis) || '정보 없음'}
+              />
+              {analysis.ocrText !== undefined && (
+                <DetailRow label="추출 문자" value={analysis.ocrText || '정보 없음'} />
+              )}
+            </dl>
+          ) : (
+            <p className="search-card-detail-description">저장된 AI 분석 결과가 없어요.</p>
+          )}
+        </DetailSection>
+      )}
 
       {searchCard.status === 'ACTIVE' && (
         <section className="search-card-detail-actions">
