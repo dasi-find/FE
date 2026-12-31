@@ -11,7 +11,9 @@ import {
 import type { MouseEvent } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 
+import { ApiError } from '../api/apiError'
 import { useListState } from '../app/router/useListState'
+import { getCurrentUser } from '../features/auth/model/authSessionStore'
 import { HomeBottomNavigation } from '../features/home/components/HomeBottomNavigation'
 import {
   getNotifications,
@@ -189,11 +191,25 @@ function NotificationItem({ notification }: { notification: NotificationSummary 
     label: '알림',
   }
   const state = { from: '/notifications' }
+  const owner = getCurrentUser()?.id
   const readMutation = useMutation({
-    mutationFn: () => markNotificationRead(notification.id),
+    mutationFn: async () => {
+      try {
+        await markNotificationRead(notification.id)
+      } catch (error) {
+        // A candidate alert may disappear while this tab is open. Resolve the
+        // original candidate link even when the alert itself is gone.
+        if (
+          !target ||
+          notification.type !== 'NEW_CANDIDATE' ||
+          !(error instanceof ApiError) ||
+          (error.status !== 404 && error.status !== 410)
+        )
+          throw error
+      }
+    },
     onSuccess: () => {
-      void refreshNotificationQueries(queryClient)
-      if (target) navigate(target, { state, viewTransition: true })
+      if (getCurrentUser()?.id === owner) void refreshNotificationQueries(queryClient)
     },
   })
   const content = (
@@ -220,7 +236,13 @@ function NotificationItem({ notification }: { notification: NotificationSummary 
     }
     if (notification.isRead) return
     event?.preventDefault()
-    readMutation.mutate()
+    // Per-click callbacks stop listening if the user leaves the notification screen.
+    readMutation.mutate(undefined, {
+      onSuccess: () => {
+        if (target && getCurrentUser()?.id === owner)
+          navigate(target, { state, viewTransition: true })
+      },
+    })
   }
 
   return (

@@ -93,6 +93,18 @@ export async function getCandidates(searchCardId: number, page = 0, includeExclu
   return data.result
 }
 
+export type CandidateContext = {
+  searchCardId: number
+  status: 'AVAILABLE' | 'CUSTODY_ENDED' | 'OUTDATED'
+}
+
+export async function getCandidateContext(candidateId: number) {
+  const { data } = await httpClient.get<ApiResponse<CandidateContext>>(
+    '/v1/candidates/' + candidateId + '/context',
+  )
+  return data.result
+}
+
 export async function getCandidateDetail(candidateId: number) {
   const { data } = await httpClient.get<ApiResponse<CandidateDetail>>(
     `/v1/candidates/${candidateId}`,

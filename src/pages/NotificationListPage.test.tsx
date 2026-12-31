@@ -1,9 +1,10 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { render, screen, waitFor } from '@testing-library/react'
+import { act, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { ApiError } from '../api/apiError'
 import {
   getNotifications,
   getUnreadNotificationCount,
@@ -171,6 +172,54 @@ describe('NotificationListPage', () => {
     expect(await screen.findByText('후보 상세 화면')).toBeInTheDocument()
   })
 
+  it.each([404, 410])(
+    '목록을 연 뒤 후보 알림이 사라져도 상세로 이동하고 알림을 갱신한다 (%i)',
+    async (status) => {
+      const user = userEvent.setup()
+      mockedGetNotifications.mockResolvedValue(populatedPage())
+      mockedMarkNotificationRead.mockRejectedValue(
+        new ApiError('사라진 알림', 'COMMON4041', status),
+      )
+      const client = renderPage()
+      client.setQueryData(['home-summary'], { unreadNotificationCount: 3 })
+
+      await user.click(await screen.findByRole('link', { name: /새로운 후보가 있어요/ }))
+      expect(await screen.findByText('후보 상세 화면')).toBeInTheDocument()
+      expect(mockedMarkNotificationRead).toHaveBeenCalledTimes(1)
+      expect(mockedGetNotifications).toHaveBeenCalledTimes(2)
+      expect(mockedGetUnreadCount).toHaveBeenCalledTimes(2)
+      expect(client.getQueryState(['home-summary'])?.isInvalidated).toBe(true)
+    },
+  )
+
+  it('알림을 누른 뒤 홈으로 이동하면 늦은 404 응답이 화면을 바꾸지 않는다', async () => {
+    const user = userEvent.setup()
+    let rejectRead!: (error: ApiError) => void
+    mockedGetNotifications.mockResolvedValue(populatedPage())
+    mockedMarkNotificationRead.mockImplementation(
+      () =>
+        new Promise((_, reject) => {
+          rejectRead = reject
+        }),
+    )
+    renderPage()
+    await user.click(await screen.findByRole('link', { name: /새로운 후보가 있어요/ }))
+    await user.click(screen.getByRole('link', { name: '홈' }))
+    await screen.findByText('홈 화면')
+    await act(async () => rejectRead(new ApiError('삭제됨', 'COMMON4041', 404)))
+    expect(screen.getByText('홈 화면')).toBeInTheDocument()
+  })
+
+  it('읽음 권한이 없으면 참조한 후보를 열지 않는다', async () => {
+    const user = userEvent.setup()
+    mockedGetNotifications.mockResolvedValue(populatedPage())
+    mockedMarkNotificationRead.mockRejectedValue(new ApiError('권한 없음', 'COMMON4031', 403))
+    renderPage()
+    await user.click(await screen.findByRole('link', { name: /새로운 후보가 있어요/ }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('읽음 처리에 실패했어요.')
+    expect(screen.queryByText('후보 상세 화면')).not.toBeInTheDocument()
+  })
+
   it('개별 읽음 처리 실패 후 알림을 다시 눌러 재시도할 수 있다', async () => {
     const user = userEvent.setup()
     mockedGetNotifications.mockResolvedValue(populatedPage())
@@ -213,18 +262,20 @@ describe('NotificationListPage', () => {
 
 function renderPage() {
   const queryClient = new QueryClient({
-    defaultOptions: { queries: { retry: false, gcTime: 0 } },
+    defaultOptions: { queries: { retry: false, gcTime: Infinity } },
   })
   render(
     <QueryClientProvider client={queryClient}>
       <MemoryRouter initialEntries={['/notifications']}>
         <Routes>
+          <Route path="/home" element={<p>홈 화면</p>} />
           <Route path="/notifications" element={<NotificationListPage />} />
           <Route path="/candidates/:candidateId" element={<p>후보 상세 화면</p>} />
         </Routes>
       </MemoryRouter>
     </QueryClientProvider>,
   )
+  return queryClient
 }
 
 function populatedPage() {

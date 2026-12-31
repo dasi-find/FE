@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { httpClient } from '../../../api/httpClient'
 import {
   clearCandidateFeedback,
+  getCandidateContext,
   getCandidateDetail,
   getCandidates,
   markCandidateViewed,
@@ -72,6 +73,14 @@ describe('candidateApi', () => {
     await expect(clearCandidateFeedback(301)).resolves.toEqual(result)
     expect(httpClient.delete).toHaveBeenCalledWith('/v1/candidates/301/feedback')
     expect(mockedPut).not.toHaveBeenCalled()
+  })
+
+  it('이전 링크의 카드 ID와 상태만 조회하고 열람 처리는 하지 않는다', async () => {
+    const result = { searchCardId: 12, status: 'CUSTODY_ENDED' }
+    mockedGet.mockResolvedValueOnce({ data: { result } })
+    await expect(getCandidateContext(301)).resolves.toEqual(result)
+    expect(mockedGet).toHaveBeenCalledWith('/v1/candidates/301/context')
+    expect(mockedPost).not.toHaveBeenCalled()
   })
 
   it('후보 상세를 조회하고 읽음 처리한다', async () => {

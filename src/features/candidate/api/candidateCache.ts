@@ -24,6 +24,29 @@ export function removeSearchCardCandidates(client: QueryClient, searchCardId: nu
   client.removeQueries(candidateDetailsForCard(searchCardId))
 }
 
+// On a dead link the next screen must fetch a fresh list, including the excluded view.
+export function clearUnavailableCandidate(
+  client: QueryClient,
+  cardId?: number,
+  candidateId?: number,
+) {
+  for (const key of ['notifications', 'home-summary', 'search-cards']) {
+    client.removeQueries({ queryKey: [key], type: 'inactive' })
+  }
+  // An old email may be the only remaining reference after a physical deletion.
+  if (!cardId && candidateId) {
+    const lists = client.getQueriesData<InfiniteData<CandidatePage>>({ queryKey: ['candidates'] })
+    const match = lists.find(([, data]) =>
+      data?.pages?.some((page) => page.content.some((item) => item.candidateId === candidateId)),
+    )
+    if (typeof match?.[0][1] === 'number') cardId = match[0][1]
+  }
+  if (!cardId) return
+  client.removeQueries({ queryKey: ['candidates', cardId], type: 'inactive' })
+  client.removeQueries({ ...candidateDetailsForCard(cardId), type: 'inactive' })
+  client.removeQueries({ queryKey: ['search-card', cardId], type: 'inactive' })
+}
+
 export async function deactivateCandidateLists(client: QueryClient, searchCardId: number) {
   const lists = { queryKey: ['candidates', searchCardId] }
   await client.cancelQueries(lists)
