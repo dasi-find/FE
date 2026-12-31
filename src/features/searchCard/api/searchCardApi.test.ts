@@ -10,6 +10,7 @@ import {
   getSearchCard,
   getSearchCards,
   markSearchCardFound,
+  requestManualSearchCardAnalysis,
   requestSearchCardAnalysis,
   updateSearchCard,
   uploadSearchCardImage,
@@ -76,6 +77,15 @@ describe('searchCardApi', () => {
     await expect(deleteSearchCardImage(501)).resolves.toBeNull()
 
     expect(mockedDelete).toHaveBeenCalledWith('/v1/search-card-images/501')
+  })
+
+  it('직접 입력은 AI 분석을 거치지 않고 같은 형식의 입력값과 사진 ID를 전달한다', async () => {
+    const request = { ...analysisPayload, imageIds: [501] }
+    const result = { analysisId: 803, modelVersion: 'manual-v1' }
+    mockedPost.mockResolvedValueOnce({ data: { result } })
+
+    await expect(requestManualSearchCardAnalysis(request)).resolves.toEqual(result)
+    expect(mockedPost).toHaveBeenCalledExactlyOnceWith('/v1/search-card-analyses/manual', request)
   })
 
   it('AI 분석과 수색카드 생성을 명세 경로로 요청한다', async () => {

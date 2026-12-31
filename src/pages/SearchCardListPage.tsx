@@ -4,6 +4,8 @@ import { useRef } from 'react'
 import { Link } from 'react-router-dom'
 
 import { useListState } from '../app/router/useListState'
+import { useMatchingSummaryRefresh } from '../features/candidate/api/candidateCheck'
+import { getMatchingNotice, needsMatchingCheck } from '../features/candidate/model/matchingStatus'
 import { HomeBottomNavigation } from '../features/home/components/HomeBottomNavigation'
 import { getSearchCards, type SearchCardListFilter } from '../features/searchCard/api/searchCardApi'
 import { SearchPhoto, SearchStatus } from '../features/searchCard/components/SearchCardSummary'
@@ -23,6 +25,13 @@ export function SearchCardListPage() {
     queryKey: ['search-cards', filter, page],
     queryFn: () => getSearchCards({ status: filter, page }),
   })
+  useMatchingSummaryRefresh(
+    !searchCardsQuery.isError &&
+      !!searchCardsQuery.data?.content.some(
+        (card) => card.status === 'ACTIVE' && needsMatchingCheck(card.matchingStatus),
+      ),
+    searchCardsQuery.refetch,
+  )
 
   const changePage = (next: number) => {
     setPage(next)
@@ -154,12 +163,20 @@ export function SearchCardListPage() {
                         <div className="search-card-list-meta">
                           <SearchStatus status={searchCard.status} />
                           <span>
-                            최고 적합도{' '}
-                            <strong>
-                              {searchCard.bestCandidateScore === null
-                                ? '—'
-                                : `${Math.round(searchCard.bestCandidateScore)}점`}
-                            </strong>
+                            {searchCard.status === 'ACTIVE' &&
+                            searchCard.matchingStatus &&
+                            searchCard.matchingStatus !== 'COMPLETED' ? (
+                              getMatchingNotice(searchCard.matchingStatus)?.label
+                            ) : (
+                              <>
+                                최고 적합도{' '}
+                                <strong>
+                                  {searchCard.bestCandidateScore === null
+                                    ? '—'
+                                    : `${Math.round(searchCard.bestCandidateScore)}점`}
+                                </strong>
+                              </>
+                            )}
                           </span>
                         </div>
                         <h2>{searchCard.itemName}</h2>

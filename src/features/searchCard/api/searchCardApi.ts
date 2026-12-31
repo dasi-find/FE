@@ -3,6 +3,9 @@ import { httpClient } from '../../../api/httpClient'
 
 export type SearchCardImageType = 'ACTUAL' | 'REFERENCE'
 
+export type MatchingStatus =
+  'QUEUED' | 'RUNNING' | 'COMPLETED' | 'NO_CANDIDATES' | 'FAILED' | 'INACTIVE' | 'UNKNOWN'
+
 export type UploadedSearchCardImage = {
   imageId: number
   imageUrl: string
@@ -50,6 +53,7 @@ export type CreateSearchCardRequest = SearchCardAnalysisRequest & {
 export type CreatedSearchCard = {
   searchCardId: number
   status: 'ACTIVE'
+  matchingStatus?: MatchingStatus
   searchExpiresAt: string
   initialCandidateCount: number
 }
@@ -60,6 +64,7 @@ export type SearchCardSummary = {
   id: number
   itemName: string
   status: SearchCardStatus
+  matchingStatus?: MatchingStatus
   imageUrl?: string | null
   lostDate: string
   lostPlaceName: string
@@ -72,6 +77,7 @@ export type SearchCardDetail = {
   id: number
   itemName: string
   status: SearchCardStatus
+  matchingStatus?: MatchingStatus
   images?: Array<{ id: number; imageUrl: string; imageType: SearchCardImageType }>
   imageUrls?: string[]
   category: string
@@ -99,6 +105,7 @@ export type UpdateSearchCardRequest = Omit<CreateSearchCardRequest, 'imageIds'> 
 export type UpdatedSearchCard = {
   searchCardId: number
   status: SearchCardStatus
+  matchingStatus?: MatchingStatus
   rematchScheduled: boolean
 }
 
@@ -133,6 +140,14 @@ export async function deleteSearchCardImage(imageId: number) {
 export async function requestSearchCardAnalysis(payload: SearchCardAnalysisRequest) {
   const { data } = await httpClient.post<ApiResponse<SearchCardAnalysis>>(
     '/v1/search-card-analyses',
+    payload,
+  )
+  return data.result
+}
+
+export async function requestManualSearchCardAnalysis(payload: SearchCardAnalysisRequest) {
+  const { data } = await httpClient.post<ApiResponse<SearchCardAnalysis>>(
+    '/v1/search-card-analyses/manual',
     payload,
   )
   return data.result

@@ -15,6 +15,8 @@ import {
   CandidateScoreNotice,
   CandidateState,
 } from '../features/candidate/components/CandidatePresentation'
+import { MatchingNotice } from '../features/candidate/components/MatchingNotice'
+import { getMatchingNotice, needsMatchingCheck } from '../features/candidate/model/matchingStatus'
 import '../styles/candidate-filter.css'
 
 const feedbackLabels: Record<CandidateFeedbackValue, string> = {
@@ -27,7 +29,6 @@ export function CandidateListPage() {
   const { searchCardId } = useParams()
   const parsedSearchCardId = Number(searchCardId)
   const isValidId = Number.isSafeInteger(parsedSearchCardId) && parsedSearchCardId > 0
-  const checking = useCheckingCandidates(parsedSearchCardId)
   const { state } = useLocation()
   const [searchParams, setSearchParams] = useSearchParams()
   const includeExcluded = searchParams.get('includeExcluded') === 'true'
@@ -53,6 +54,11 @@ export function CandidateListPage() {
     enabled: isValidId,
   })
   const candidates = candidateQuery.data?.pages.flatMap((page) => page.content)
+  const matchingStatus = candidateQuery.data?.pages[0].matchingStatus
+  const checking = useCheckingCandidates(parsedSearchCardId, matchingStatus)
+  const notice = getMatchingNotice(matchingStatus)
+  const filterHelp = '제외한 후보가 있다면 위의 스위치를 켜서 확인해 보세요.'
+  const waiting = !matchingStatus && (checking || candidateQuery.isFetching)
 
   return (
     <main className="candidate-shell">
@@ -101,19 +107,25 @@ export function CandidateListPage() {
               disabled={candidateQuery.isFetching}
             />
           )}
-          {!candidateQuery.isError && candidates?.length === 0 && (
+          {!candidateQuery.isError && candidates?.length === 0 && notice && (
             <CandidateState
-              title={
-                checking || candidateQuery.isFetching
-                  ? '비슷한 후보를 확인하고 있어요.'
-                  : '아직 표시할 후보가 없어요.'
-              }
+              title={notice.title}
               description={
-                checking || candidateQuery.isFetching
+                matchingStatus === 'NO_CANDIDATES' && !includeExcluded
+                  ? notice.description + ' ' + filterHelp
+                  : notice.description
+              }
+            />
+          )}
+          {!candidateQuery.isError && candidates?.length === 0 && !notice && (
+            <CandidateState
+              title={waiting ? '비슷한 후보를 확인하고 있어요.' : '아직 표시할 후보가 없어요.'}
+              description={
+                waiting
                   ? '추천 후보가 생기면 이 목록에 자동으로 표시돼요.'
                   : includeExcluded
                     ? '추천 후보와 제외한 후보가 모두 없어요.'
-                    : '제외한 후보가 있다면 위의 스위치를 켜서 확인해 보세요.'
+                    : filterHelp
               }
             />
           )}
@@ -121,6 +133,7 @@ export function CandidateListPage() {
             candidates.length > 0 &&
             (!candidateQuery.isError || candidateQuery.isFetchNextPageError) && (
               <>
+                {needsMatchingCheck(matchingStatus) && <MatchingNotice status={matchingStatus} />}
                 <ol className="candidate-list" aria-label="후보 목록">
                   {candidates.map((candidate) => (
                     <li key={candidate.candidateId}>

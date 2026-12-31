@@ -5,7 +5,9 @@ import { Link } from 'react-router-dom'
 
 import { getCurrentUser, subscribeCurrentUser } from '../features/auth/model/authSessionStore'
 import { getCandidateDetail } from '../features/candidate/api/candidateApi'
+import { useMatchingSummaryRefresh } from '../features/candidate/api/candidateCheck'
 import { CandidateImage } from '../features/candidate/components/CandidatePresentation'
+import { getMatchingNotice, needsMatchingCheck } from '../features/candidate/model/matchingStatus'
 import {
   getHomeSummary,
   type HomeSummary,
@@ -18,6 +20,11 @@ const fromHome = { from: '/home' }
 export function HomePage() {
   const user = useSyncExternalStore(subscribeCurrentUser, getCurrentUser, getCurrentUser)
   const home = useQuery({ queryKey: ['home-summary'], queryFn: getHomeSummary })
+  useMatchingSummaryRefresh(
+    !home.isError &&
+      !!home.data?.activeSearchCards.some((card) => needsMatchingCheck(card.matchingStatus)),
+    home.refetch,
+  )
   const empty =
     home.data &&
     !home.data.activeSearchCards.length &&
@@ -90,6 +97,11 @@ export function HomePage() {
 
 function HomeUpdates({ summary }: { summary: HomeSummary }) {
   const fresh = summary.newCandidates.filter((candidate) => candidate.isNew)
+  const failed =
+    summary.activeSearchCards.length > 0 &&
+    summary.activeSearchCards.every((card) => card.matchingStatus === 'FAILED')
+      ? getMatchingNotice('FAILED')
+      : undefined
   const best = fresh.reduce<NewCandidateSummary | undefined>(
     (top, c) => (!top || c.totalScore > top.totalScore ? c : top),
     undefined,
@@ -103,14 +115,23 @@ function HomeUpdates({ summary }: { summary: HomeSummary }) {
         </>
       ) : (
         <>
-          <h1>계속 수색하고 있어요</h1>
+          <h1>{failed?.title ?? '계속 수색하고 있어요'}</h1>
           <div className="home-monitoring">
-            <Radar size={32} aria-hidden="true" />
-            <p>
-              새로 등록된 경찰청 습득물과 비교해
-              <br />
-              비슷한 후보가 생기면 알려드려요.
-            </p>
+            {failed ? (
+              <>
+                <CircleAlert size={32} aria-hidden="true" />
+                <p>{failed.description}</p>
+              </>
+            ) : (
+              <>
+                <Radar size={32} aria-hidden="true" />
+                <p>
+                  새로 등록된 경찰청 습득물과 비교해
+                  <br />
+                  비슷한 후보가 생기면 알려드려요.
+                </p>
+              </>
+            )}
           </div>
         </>
       )}
@@ -150,8 +171,8 @@ function HomeUpdates({ summary }: { summary: HomeSummary }) {
                     className="home-card-candidates"
                   >
                     <span>
-                      {card.bestCandidateScore == null
-                        ? '아직 후보가 없어요'
+                      {card.bestCandidateScore == null || needsMatchingCheck(card.matchingStatus)
+                        ? (getMatchingNotice(card.matchingStatus)?.label ?? '아직 후보가 없어요')
                         : '최고 적합도 ' + Math.round(card.bestCandidateScore) + '점'}
                     </span>
                     <strong>{hasFresh && <b role="img" aria-label="새 후보" />} 후보 보기</strong>

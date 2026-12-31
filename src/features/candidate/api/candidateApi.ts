@@ -1,5 +1,6 @@
 import { httpClient } from '../../../api/httpClient'
 import type { ApiResponse, PageResult } from '../../../api/types'
+import type { MatchingStatus } from '../../searchCard/api/searchCardApi'
 
 export type CandidateFeedback = 'VERY_SIMILAR' | 'UNSURE' | 'NOT_MINE' | null
 
@@ -82,8 +83,10 @@ export type CandidateFeedbackResult = {
   updatedAt?: string
 }
 
+export type CandidatePage = PageResult<CandidateSummary> & { matchingStatus?: MatchingStatus }
+
 export async function getCandidates(searchCardId: number, page = 0, includeExcluded = false) {
-  const { data } = await httpClient.get<ApiResponse<PageResult<CandidateSummary>>>(
+  const { data } = await httpClient.get<ApiResponse<CandidatePage>>(
     `/v1/search-cards/${searchCardId}/candidates`,
     { params: { includeExcluded, page, size: 5 } },
   )

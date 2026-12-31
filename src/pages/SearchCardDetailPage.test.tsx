@@ -132,6 +132,44 @@ describe('SearchCardDetailPage', () => {
     expect(screen.getByText('흰색 실밥과 은색 로고')).toBeInTheDocument()
   })
 
+  it('직접 입력한 정보는 AI 분석으로 표시하지 않는다', async () => {
+    mockedGetSearchCard.mockResolvedValue({
+      ...searchCard,
+      analysis: { features: [searchCard.featureDescription!], modelVersion: 'manual-v1' },
+      matchingStatus: 'COMPLETED',
+    })
+    renderPage('/search-cards/12')
+
+    expect(await screen.findByText('습득물 비교를 마쳤어요.')).toBeInTheDocument()
+    expect(screen.getByText('모서리에 작은 흠집이 있어요.')).toBeInTheDocument()
+    expect(screen.queryByText('AI 분석 결과')).not.toBeInTheDocument()
+    expect(screen.queryByText('추출 특징')).not.toBeInTheDocument()
+  })
+
+  it('비교 실패와 재시도를 안내하고 대기 시간이 지나도 후보 없음으로 바꾸지 않는다', async () => {
+    const client = new QueryClient()
+    mockedGetSearchCard.mockResolvedValue({
+      ...searchCard,
+      matchingStatus: 'FAILED',
+      candidateCount: 0,
+      unreadCandidateCount: 0,
+      bestCandidateScore: null,
+    })
+    vi.useFakeTimers()
+    try {
+      renderPage('/search-cards/12', undefined, client)
+      await act(async () => vi.advanceTimersByTimeAsync(100))
+      await act(async () => vi.advanceTimersByTimeAsync(180_000))
+      expect(screen.getByRole('status')).toHaveTextContent('습득물 비교에 실패했어요.')
+      expect(screen.getByRole('status')).toHaveTextContent('자동으로 다시 비교해요.')
+      expect(screen.queryByText('0개')).not.toBeInTheDocument()
+      expect(mockedGetSearchCard).toHaveBeenCalledTimes(9)
+    } finally {
+      client.clear()
+      vi.useRealTimers()
+    }
+  })
+
   it('빈 사진 목록과 후보 0개를 표시한다', async () => {
     mockedGetSearchCard.mockResolvedValue({
       ...searchCard,
@@ -193,6 +231,56 @@ describe('SearchCardDetailPage', () => {
     expect(screen.queryByRole('button', { name: '물건을 찾았어요' })).not.toBeInTheDocument()
     expect(screen.getByRole('button', { name: '수색카드 삭제' })).toBeInTheDocument()
   })
+
+  it.each(['CLOSED', 'FOUND'] as const)(
+    '%s 처리 후 늦게 도착한 목록이 비교 중 상태를 복원하지 않는다',
+    async (status) => {
+      const user = userEvent.setup()
+      mockedGetSearchCard.mockResolvedValue({ ...searchCard, matchingStatus: 'RUNNING' })
+      const result = { searchCardId: 12, closedAt: '2026-09-02T10:20:00' }
+      mockedCloseSearchCard.mockResolvedValue({ ...result, status: 'CLOSED' })
+      mockedMarkSearchCardFound.mockResolvedValue({ ...result, status: 'FOUND' })
+      const client = renderPage('/search-cards/12')
+      const list = ['candidates', 12]
+      const filtered = [...list, { includeExcluded: true }]
+      const other = ['candidates', 13]
+      const pending = {
+        pages: [{ matchingStatus: 'RUNNING' }, { matchingStatus: 'FAILED' }],
+        pageParams: [0, 1],
+      }
+      for (const key of [list, filtered, other]) client.setQueryData(key, pending)
+      let respond!: (data: typeof pending) => void
+      const oldRequest = client.prefetchQuery({
+        queryKey: filtered,
+        queryFn: () => new Promise<typeof pending>((resolve) => (respond = resolve)),
+      })
+
+      if (status === 'CLOSED') {
+        await user.click(await screen.findByRole('button', { name: '수색 종료' }))
+        await user.click(screen.getByRole('button', { name: '종료하기' }))
+      } else {
+        await user.click(await screen.findByRole('button', { name: '물건을 찾았어요' }))
+        await user.click(screen.getByRole('radio', { name: '다른 방법으로 찾음' }))
+        await user.click(screen.getByRole('button', { name: '찾음 완료하기' }))
+      }
+      await screen.findByText(status === 'CLOSED' ? '종료' : '찾음')
+      respond(pending)
+      await oldRequest
+      expect(client.getQueryData(['candidate-check', 12])).toBeNull()
+      expect(client.getQueryData(['search-card', 12])).toMatchObject({
+        status,
+        matchingStatus: 'INACTIVE',
+      })
+      for (const key of [list, filtered]) {
+        expect(client.getQueryData(key)).toMatchObject({
+          pages: [{ matchingStatus: 'INACTIVE' }, { matchingStatus: 'INACTIVE' }],
+        })
+        expect(client.getQueryState(key)?.isInvalidated).toBe(true)
+      }
+      expect(client.getQueryData(other)).toEqual(pending)
+      expect(client.getQueryState(other)?.isInvalidated).toBe(false)
+    },
+  )
 
   it('수색 종료를 취소하면 상태를 바꾸지 않고 확인 창을 닫는다', async () => {
     const user = userEvent.setup()

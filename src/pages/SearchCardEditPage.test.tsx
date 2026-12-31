@@ -9,6 +9,7 @@ import {
   deleteSearchCardImage,
   uploadSearchCardImage,
   getSearchCard,
+  requestManualSearchCardAnalysis,
   requestSearchCardAnalysis,
   updateSearchCard,
   type SearchCardDetail,
@@ -20,6 +21,7 @@ vi.mock('../features/searchCard/api/searchCardApi', () => ({
   uploadSearchCardImage: vi.fn(),
   deleteSearchCardImage: vi.fn(),
   requestSearchCardAnalysis: vi.fn(),
+  requestManualSearchCardAnalysis: vi.fn(),
   updateSearchCard: vi.fn(),
 }))
 vi.mock('../features/searchCard/components/KakaoPlacePicker', () => ({
@@ -59,6 +61,7 @@ const newImage = { imageId: 311, imageType: 'ACTUAL' as const, imageUrl: '/new.j
 const file = new File(['new'], 'front.jpg', { type: 'image/jpeg' })
 const mockedGetSearchCard = vi.mocked(getSearchCard)
 const mockedAnalyze = vi.mocked(requestSearchCardAnalysis)
+const mockedManual = vi.mocked(requestManualSearchCardAnalysis)
 const mockedUpdateSearchCard = vi.mocked(updateSearchCard)
 
 const searchCard: SearchCardDetail = {
@@ -92,6 +95,17 @@ describe('SearchCardEditPage', () => {
     upload.mockReset().mockResolvedValue(newImage)
     removeUpload.mockReset().mockResolvedValue(null)
     mockedGetSearchCard.mockReset()
+    mockedManual.mockReset().mockResolvedValue({
+      analysisId: 903,
+      category: searchCard.category,
+      itemName: searchCard.itemName,
+      colors: searchCard.colors,
+      brand: null,
+      materials: [],
+      ocrText: null,
+      features: [],
+      modelVersion: 'manual-v1',
+    })
     mockedAnalyze.mockReset().mockResolvedValue({
       analysisId: 802,
       category: 'WALLET',
@@ -252,16 +266,42 @@ describe('SearchCardEditPage', () => {
     expect(upload).not.toHaveBeenCalled()
   })
 
-  it.each(['업로드', '분석', '요청 거절'])(
-    '%s 실패 시 이번에 올린 사진만 정리하고 선택을 유지한다',
+  it('사진을 바꾸지 않으면 분석 없이도 기존 사진을 유지하며 저장한다', async () => {
+    const user = userEvent.setup()
+    mockedGetSearchCard.mockResolvedValue(searchCard)
+    renderPage('/search-cards/12/edit')
+    const material = await screen.findByLabelText('재질 (선택)')
+    await user.clear(material)
+    await user.type(material, '천')
+    await user.click(screen.getByRole('button', { name: '분석 없이 저장' }))
+    await screen.findByText('상세 화면')
+    expect(mockedAnalyze).not.toHaveBeenCalled()
+    expect(mockedManual).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ imageIds: [310] }),
+    )
+    expect(mockedUpdateSearchCard).toHaveBeenCalledExactlyOnceWith(
+      12,
+      expect.objectContaining({ material: '천', analysisId: 903 }),
+    )
+    expect(mockedUpdateSearchCard.mock.calls[0][1]).not.toHaveProperty('imageIds')
+  })
+
+  it.each(['업로드', '분석'])(
+    '%s 실패 후 분석 없이 저장할 때 성공한 사진은 재사용하고 변경사항을 유지한다',
     async (step) => {
       const user = userEvent.setup()
-      mockedGetSearchCard.mockResolvedValue(searchCard)
+      const more = step === '업로드'
+      const ids = more ? [310, 311, 312] : [310, 311]
+      mockedGetSearchCard.mockResolvedValueOnce(searchCard).mockResolvedValueOnce({
+        ...searchCard,
+        images: ids.map((id) => ({ id, imageUrl: '/test.jpg', imageType: 'ACTUAL' })),
+      })
       if (step === '업로드')
-        upload.mockResolvedValueOnce(newImage).mockRejectedValueOnce(new Error())
+        upload
+          .mockResolvedValueOnce(newImage)
+          .mockRejectedValueOnce(new Error())
+          .mockResolvedValueOnce({ ...newImage, imageId: 312 })
       if (step === '분석') mockedAnalyze.mockRejectedValueOnce(new Error())
-      if (step === '요청 거절')
-        mockedUpdateSearchCard.mockRejectedValueOnce(new ApiError('입력 오류', 'COMMON4001', 400))
       renderPage('/search-cards/12/edit')
       await user.upload(
         await screen.findByLabelText('사진 추가'),
@@ -270,9 +310,48 @@ describe('SearchCardEditPage', () => {
       await user.click(screen.getByRole('button', { name: '변경사항 저장' }))
       await screen.findByRole('alert')
       expect(screen.getByText(file.name)).toBeInTheDocument()
-      expect(removeUpload).toHaveBeenCalledExactlyOnceWith(311)
+      if (!more) expect(screen.getByRole('alert')).toHaveTextContent('분석 없이 저장')
+      expect(mockedUpdateSearchCard).not.toHaveBeenCalled()
+      await user.click(screen.getByRole('button', { name: '분석 없이 저장' }))
+      await screen.findByText('상세 화면')
+      expect(mockedManual).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ imageIds: ids }),
+      )
+      expect(mockedUpdateSearchCard).toHaveBeenCalledExactlyOnceWith(
+        12,
+        expect.objectContaining({ imageIds: ids, analysisId: 903 }),
+      )
+      expect(upload).toHaveBeenCalledTimes(more ? 3 : 1)
+      expect(removeUpload).not.toHaveBeenCalled()
     },
   )
+
+  it('저장 요청이 거절되면 새로 올린 사진만 정리한다', async () => {
+    const user = userEvent.setup()
+    mockedGetSearchCard.mockResolvedValue(searchCard)
+    mockedUpdateSearchCard.mockRejectedValueOnce(new ApiError('입력 오류', 'COMMON4001', 400))
+    renderPage('/search-cards/12/edit')
+    await user.upload(await screen.findByLabelText('사진 추가'), file)
+    await user.click(screen.getByRole('button', { name: '분석 없이 저장' }))
+    await screen.findByRole('alert')
+    expect(screen.getByText(file.name)).toBeInTheDocument()
+    expect(removeUpload).toHaveBeenCalledExactlyOnceWith(311)
+  })
+
+  it('분석 실패 후 취소하면 새로 올린 사진만 정리한다', async () => {
+    const user = userEvent.setup()
+    mockedGetSearchCard.mockResolvedValue(searchCard)
+    mockedAnalyze.mockRejectedValueOnce(new Error())
+    renderPage('/search-cards/12/edit')
+    await user.upload(await screen.findByLabelText('사진 추가'), file)
+    await user.click(screen.getByRole('button', { name: '변경사항 저장' }))
+    await screen.findByRole('alert')
+    expect(removeUpload).not.toHaveBeenCalled()
+    await user.click(screen.getByRole('link', { name: '취소' }))
+    await screen.findByText('상세 화면')
+    expect(removeUpload).toHaveBeenCalledExactlyOnceWith(311)
+    expect(mockedUpdateSearchCard).not.toHaveBeenCalled()
+  })
 
   it('저장 전에 돌아가면 업로드가 늦게 완료돼도 임시 사진을 정리하고 저장하지 않는다', async () => {
     const user = userEvent.setup()
@@ -344,21 +423,25 @@ describe('SearchCardEditPage', () => {
     )
   })
 
-  it('필수 정보를 지우면 API를 호출하지 않고 오류를 표시한다', async () => {
-    const user = userEvent.setup()
-    mockedGetSearchCard.mockResolvedValue(searchCard)
-    renderPage('/search-cards/12/edit')
+  it.each(['변경사항 저장', '분석 없이 저장'])(
+    '%s 시 필수 정보가 없으면 API를 호출하지 않고 오류를 표시한다',
+    async (action) => {
+      const user = userEvent.setup()
+      mockedGetSearchCard.mockResolvedValue(searchCard)
+      renderPage('/search-cards/12/edit')
 
-    const itemNameInput = await screen.findByRole('textbox', { name: '물품명' })
-    await user.clear(itemNameInput)
-    await user.clear(screen.getByRole('textbox', { name: '기억나는 특징' }))
-    await user.click(screen.getByRole('button', { name: '변경사항 저장' }))
+      const itemNameInput = await screen.findByRole('textbox', { name: '물품명' })
+      await user.clear(itemNameInput)
+      await user.clear(screen.getByRole('textbox', { name: '기억나는 특징' }))
+      await user.click(screen.getByRole('button', { name: action }))
 
-    expect(screen.getByText('물품명을 입력해 주세요.')).toBeInTheDocument()
-    expect(screen.getByText('기억나는 특징을 입력해 주세요.')).toBeInTheDocument()
-    expect(mockedAnalyze).not.toHaveBeenCalled()
-    expect(mockedUpdateSearchCard).not.toHaveBeenCalled()
-  })
+      expect(screen.getByText('물품명을 입력해 주세요.')).toBeInTheDocument()
+      expect(screen.getByText('기억나는 특징을 입력해 주세요.')).toBeInTheDocument()
+      expect(mockedManual).not.toHaveBeenCalled()
+      expect(mockedAnalyze).not.toHaveBeenCalled()
+      expect(mockedUpdateSearchCard).not.toHaveBeenCalled()
+    },
+  )
 
   it('수정한 카드의 이전 후보 목록과 상세만 캐시에서 제거한다', async () => {
     const user = userEvent.setup()
@@ -367,6 +450,7 @@ describe('SearchCardEditPage', () => {
       searchCardId: 12,
       status: 'ACTIVE',
       rematchScheduled: true,
+      matchingStatus: 'QUEUED',
     })
     const client = renderPage('/search-cards/12/edit')
     client.setQueryData(['candidates', 12], { pages: [] })

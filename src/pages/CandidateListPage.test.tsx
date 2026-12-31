@@ -37,7 +37,10 @@ const excludedCandidate: CandidateSummary = {
 }
 
 describe('CandidateListPage', () => {
-  beforeEach(() => mockedGetCandidates.mockReset())
+  beforeEach(() => {
+    mockedGetCandidates.mockReset()
+    vi.mocked(getSearchCard).mockReset()
+  })
 
   it('수색카드 후보를 적합도와 신규 표시와 함께 보여준다', async () => {
     mockedGetCandidates.mockResolvedValue(
@@ -140,6 +143,60 @@ describe('CandidateListPage', () => {
 
     expect(await screen.findByText('아직 표시할 후보가 없어요.')).toBeInTheDocument()
     expect(getSearchCard).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ['QUEUED', '습득물 비교를 기다리고 있어요.'],
+    ['RUNNING', '경찰 습득물과 비교하고 있어요.'],
+    ['NO_CANDIDATES', '비교를 마쳤지만 아직 추천 후보가 없어요.'],
+    ['FAILED', '습득물 비교에 실패했어요.'],
+    ['UNKNOWN', '최근 비교 상태를 확인할 수 없어요.'],
+  ] as const)('후보가 비어 있어도 %s 상태에 맞게 안내한다', async (matchingStatus, message) => {
+    mockedGetCandidates.mockResolvedValue({ ...pageOf([]), matchingStatus })
+    renderPage('/search-cards/12/candidates')
+    expect(await screen.findByText(message)).toBeInTheDocument()
+    expect(screen.queryByText('아직 표시할 후보가 없어요.')).not.toBeInTheDocument()
+    if (matchingStatus === 'NO_CANDIDATES') {
+      expect(screen.getByRole('status')).toHaveTextContent('제외한 후보')
+    }
+  })
+
+  it('비교 실패 시 확인 가능한 기존 후보와 재시도 안내를 함께 표시한다', async () => {
+    mockedGetCandidates.mockResolvedValue({
+      ...pageOf([excludedCandidate]),
+      matchingStatus: 'FAILED',
+    })
+    renderPage('/search-cards/12/candidates?includeExcluded=true')
+    expect(await screen.findByText('제외했던 지갑')).toBeInTheDocument()
+    expect(screen.getByRole('status')).toHaveTextContent('자동으로 다시 비교해요.')
+  })
+
+  it('직접 진입한 후보 목록에서 서버 상태가 대기 중이면 다시 확인하고 완료 시 멈춘다', async () => {
+    const client = new QueryClient()
+    mockedGetCandidates
+      .mockResolvedValueOnce({ ...pageOf([]), matchingStatus: 'QUEUED' })
+      .mockResolvedValue({ ...pageOf([]), matchingStatus: 'NO_CANDIDATES' })
+    vi.mocked(getSearchCard).mockResolvedValue({
+      id: 12,
+      status: 'ACTIVE',
+      candidateCount: 0,
+      matchingStatus: 'NO_CANDIDATES',
+    } as SearchCardDetail)
+    vi.useFakeTimers()
+    try {
+      renderPage('/search-cards/12/candidates', undefined, client)
+      await act(async () => vi.advanceTimersByTimeAsync(100))
+      expect(screen.getByRole('status')).toHaveTextContent('습득물 비교를 기다리고 있어요.')
+      await act(async () => vi.advanceTimersByTimeAsync(90_000))
+      expect(screen.getByRole('status')).toHaveTextContent(
+        '비교를 마쳤지만 아직 추천 후보가 없어요.',
+      )
+      expect(getSearchCard).toHaveBeenCalledOnce()
+      expect(mockedGetCandidates).toHaveBeenCalledTimes(2)
+    } finally {
+      client.clear()
+      vi.useRealTimers()
+    }
   })
 
   it('추천이 없어도 제외한 후보를 열고 목록 주소와 이전 화면을 상세에 전달한다', async () => {

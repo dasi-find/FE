@@ -50,7 +50,7 @@ export function EditPhotos({ initial, photos, changed, disabled, onChange }: Pro
   return (
     <SearchSection title="사진 (선택)">
       <div className="edit-photos">
-        <p>사진은 첨부만 하고 입력한 글을 분석해요.</p>
+        <p>저장 전 특징 분석에는 입력한 글만 사용해요.</p>
         {photos.length > 0 && (
           <ul>
             {photos.map((photo, index) => {

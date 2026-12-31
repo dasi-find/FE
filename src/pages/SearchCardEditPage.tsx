@@ -10,14 +10,14 @@ import { getCurrentUser } from '../features/auth/model/authSessionStore'
 import { removeSearchCardCandidates } from '../features/candidate/api/candidateCache'
 import { startCandidateCheck, stopCandidateCheck } from '../features/candidate/api/candidateCheck'
 import {
-  deleteSearchCardImage,
   getSearchCard,
-  uploadSearchCardImage,
+  requestManualSearchCardAnalysis,
   requestSearchCardAnalysis,
   updateSearchCard,
   type SearchCardDetail,
   type UpdateSearchCardRequest,
 } from '../features/searchCard/api/searchCardApi'
+import { useDraftImages } from '../features/searchCard/api/useDraftImages'
 import { EditPhotos, type EditPhoto } from '../features/searchCard/components/EditPhotos'
 import {
   BasicFields,
@@ -46,6 +46,8 @@ type FieldErrors = Record<string, string>
 type EditValues = Omit<UpdateSearchCardRequest, 'analysisId' | 'imageIds'>
 
 class UnconfirmedPhotoChange extends Error {}
+class AnalysisFailed extends Error {}
+class UploadFailed extends Error {}
 
 export function SearchCardEditPage() {
   const { searchCardId } = useParams()
@@ -128,6 +130,7 @@ function SearchCardEditForm({ searchCard }: { searchCard: SearchCardDetail }) {
   const [errors, setErrors] = useState<FieldErrors>({})
   const [initialPhotos] = useState(() => searchCard.images ?? [])
   const [photos, setPhotos] = useState<EditPhoto[]>(initialPhotos)
+  const uploads = useDraftImages(photos)
   const photosChanged =
     photos.length !== initialPhotos.length ||
     photos.some((photo, index) => !('id' in photo) || photo.id !== initialPhotos[index]?.id)
@@ -142,31 +145,21 @@ function SearchCardEditForm({ searchCard }: { searchCard: SearchCardDetail }) {
   }, [])
 
   const updateMutation = useMutation({
-    mutationFn: async ({ material, ...fields }: EditValues) => {
-      const pending: number[] = []
-      let saving = false
-      const checkActive = () => {
-        if (!active.current || getCurrentUser()?.id !== userId)
-          throw new Error('수정을 취소했어요.')
-      }
+    mutationFn: async ({ manual, material, ...fields }: EditValues & { manual: boolean }) => {
+      let imageIds: number[]
       try {
-        checkActive()
-        const results = await Promise.allSettled(
-          photos.map(async (photo) => {
-            if ('id' in photo) return photo.id
-            const { imageId } = await uploadSearchCardImage(photo.file, photo.imageType)
-            pending.push(imageId)
-            return imageId
-          }),
-        )
-        const imageIds = results.map((result) => {
-          if (result.status === 'rejected') throw result.reason
-          return result.value
-        })
-        checkActive()
-        const { analysisId } = await requestSearchCardAnalysis({ ...fields, imageIds })
-        checkActive()
-        saving = true
+        imageIds = await uploads.prepare()
+      } catch (error) {
+        throw new UploadFailed('사진을 올리지 못했어요.', { cause: error })
+      }
+      const payload = { ...fields, imageIds }
+      const { analysisId } = manual
+        ? await requestManualSearchCardAnalysis(payload)
+        : await requestSearchCardAnalysis(payload).catch((error) => {
+            throw new AnalysisFailed('입력 내용을 분석하지 못했어요.', { cause: error })
+          })
+      const discardRejected = uploads.submit()
+      try {
         const updated = await updateSearchCard(searchCard.id, {
           ...fields,
           material,
@@ -178,14 +171,12 @@ function SearchCardEditForm({ searchCard }: { searchCard: SearchCardDetail }) {
         // DELETE can remove an attached image. Leave uncertain writes to server-side orphan cleanup.
         const rejected =
           error instanceof ApiError && [400, 403, 404, 409].includes(error.status ?? 0)
-        if (saving && photosChanged && !rejected) throw new UnconfirmedPhotoChange()
-        if (getCurrentUser()?.id === userId) {
-          await Promise.allSettled(pending.map((id) => deleteSearchCardImage(id)))
-        }
+        if (photosChanged && !rejected) throw new UnconfirmedPhotoChange()
+        if (rejected) discardRejected()
         throw error
       }
     },
-    onSuccess: async ({ rematchScheduled, expected }) => {
+    onSuccess: async ({ rematchScheduled, matchingStatus, expected }) => {
       if (getCurrentUser()?.id !== userId) return
       stopCandidateCheck(queryClient, searchCard.id)
       removeSearchCardCandidates(queryClient, searchCard.id)
@@ -196,7 +187,9 @@ function SearchCardEditForm({ searchCard }: { searchCard: SearchCardDetail }) {
         queryClient.invalidateQueries({ queryKey: ['home-summary'] }),
       ])
       if (getCurrentUser()?.id !== userId) return
-      if (rematchScheduled) startCandidateCheck(queryClient, searchCard.id)
+      if (rematchScheduled || matchingStatus) {
+        startCandidateCheck(queryClient, searchCard.id, matchingStatus)
+      }
       if (!active.current) return
       if (expected) {
         // Older servers may accept the edit while ignoring imageIds.
@@ -260,7 +253,11 @@ function SearchCardEditForm({ searchCard }: { searchCard: SearchCardDetail }) {
     }
 
     setErrors({})
-    updateMutation.mutate(buildUpdateRequest(draft, material))
+    const submitter = (event.nativeEvent as SubmitEvent).submitter
+    updateMutation.mutate({
+      ...buildUpdateRequest(draft, material),
+      manual: submitter?.getAttribute('value') === 'manual',
+    })
   }
 
   const fields = { draft, errors, updateDraft }
@@ -269,7 +266,7 @@ function SearchCardEditForm({ searchCard }: { searchCard: SearchCardDetail }) {
     <form className="search-card-edit-form" onSubmit={submit}>
       <div className="search-card-edit-intro">
         <h1>{searchCard.itemName}</h1>
-        <p>저장하면 수정한 내용으로 다시 분석해요.</p>
+        <p>저장할 때 특징을 다시 분석해요. 분석을 건너뛰어도 습득물 비교는 계속돼요.</p>
       </div>
       <SearchSection title="기본 정보">
         <BasicFields {...fields} />
@@ -314,13 +311,25 @@ function SearchCardEditForm({ searchCard }: { searchCard: SearchCardDetail }) {
         <p className="search-submit-error" role="alert">
           {updateMutation.error instanceof UnconfirmedPhotoChange
             ? '사진 변경을 확인하지 못했어요. 다시 저장하기 전에 카드 상세에서 사진을 확인해 주세요.'
-            : '수색카드를 저장하지 못했어요. 다시 시도해 주세요.'}
+            : updateMutation.error instanceof AnalysisFailed
+              ? '분석에 실패해 저장하지 못했어요. 다시 시도하거나 분석 없이 저장할 수 있어요.'
+              : updateMutation.error instanceof UploadFailed
+                ? '사진을 올리지 못했어요. 다시 저장하면 실패한 사진만 올려요.'
+                : '수색카드를 저장하지 못했어요. 다시 시도해 주세요.'}
         </p>
       )}
 
       <div className="search-wizard-footer">
         <button className="search-primary-button" type="submit" disabled={updateMutation.isPending}>
           {updateMutation.isPending ? '저장 중...' : '변경사항 저장'}
+        </button>
+        <button
+          className="search-secondary-button"
+          type="submit"
+          value="manual"
+          disabled={updateMutation.isPending}
+        >
+          분석 없이 저장
         </button>
         <BackLink
           className="search-secondary-button"
