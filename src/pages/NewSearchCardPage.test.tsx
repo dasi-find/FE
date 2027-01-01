@@ -65,6 +65,7 @@ const mockedManual = vi.mocked(requestManualSearchCardAnalysis)
 const mockedCreate = vi.mocked(createSearchCard)
 
 const textAnalysis = {
+  photoAnalysisConsentSupported: true,
   analysisId: 811,
   category: 'WALLET',
   itemName: '카드지갑',
@@ -76,13 +77,21 @@ const textAnalysis = {
   modelVersion: 'text-rules-v1',
 }
 
-async function fillCard(user: ReturnType<typeof userEvent.setup>, files: File[] = []) {
+async function fillCard(
+  user: ReturnType<typeof userEvent.setup>,
+  files: File[] = [],
+  consent = false,
+) {
   const client = renderPage()
   await user.click(screen.getByRole('button', { name: '지갑' }))
   await user.type(screen.getByLabelText('물품명'), '카드지갑')
   await user.type(screen.getByLabelText('대표 색상'), '남색')
   await user.click(screen.getByRole('button', { name: '다음' }))
-  if (files.length) await user.upload(screen.getByLabelText(/사진 추가/), files)
+  if (files.length) {
+    await user.upload(screen.getByLabelText(/사진 추가/), files)
+    expect(screen.getByRole('checkbox')).not.toBeChecked()
+    if (consent) await user.click(screen.getByRole('checkbox'))
+  } else expect(screen.queryByRole('checkbox')).not.toBeInTheDocument()
   await user.type(screen.getByLabelText('기억나는 특징'), textAnalysis.features[0])
   await user.click(screen.getByRole('button', { name: '다음' }))
   await user.type(screen.getByLabelText('날짜'), '2026-08-17')
@@ -91,8 +100,12 @@ async function fillCard(user: ReturnType<typeof userEvent.setup>, files: File[] 
   return client
 }
 
-async function reviewCard(user: ReturnType<typeof userEvent.setup>, files: File[] = []) {
-  const client = await fillCard(user, files)
+async function reviewCard(
+  user: ReturnType<typeof userEvent.setup>,
+  files: File[] = [],
+  consent = false,
+) {
+  const client = await fillCard(user, files, consent)
   await user.click(screen.getByRole('button', { name: '입력 내용 확인하기' }))
   await screen.findByRole('heading', { name: '특징을 정리했어요.' })
   return client
@@ -325,6 +338,8 @@ describe('NewSearchCardPage', () => {
     await reviewCard(user)
 
     expect(screen.getByLabelText('기억나는 특징')).toHaveValue(textAnalysis.features[0])
+    expect(screen.getByLabelText('재질 (선택)')).toHaveValue('')
+    await user.click(screen.getByRole('button', { name: '가죽' }))
     expect(screen.getByLabelText('재질 (선택)')).toHaveValue('가죽')
     await user.click(screen.getByRole('button', { name: '가방' }))
     await user.clear(screen.getByLabelText('물품명'))
@@ -394,15 +409,23 @@ describe('NewSearchCardPage', () => {
       .mockResolvedValueOnce({ imageId: 501, imageUrl: '/a', imageType: 'ACTUAL' })
       .mockResolvedValueOnce({ imageId: 502, imageUrl: '/b', imageType: 'ACTUAL' })
     mockedDeleteImage.mockResolvedValue(null)
-    await reviewCard(user, [
-      new File(['a'], 'front.png', { type: 'image/png' }),
-      new File(['b'], 'back.png', { type: 'image/png' }),
-    ])
+    await reviewCard(
+      user,
+      [
+        new File(['a'], 'front.png', { type: 'image/png' }),
+        new File(['b'], 'back.png', { type: 'image/png' }),
+      ],
+      true,
+    )
+    expect(mockedAnalysis).toHaveBeenCalledWith(
+      expect.objectContaining({ imageIds: [501, 502], photoAnalysisConsent: true }),
+    )
     expect(screen.getByText(/입력한 글만 분석했어요/)).toBeInTheDocument()
     await user.clear(screen.getByLabelText('재질 (선택)'))
     await user.type(screen.getByLabelText('재질 (선택)'), '합성 가죽')
     await user.click(screen.getByRole('button', { name: '사진·분실 정보 수정' }))
     await user.click(screen.getByRole('button', { name: 'front.png 삭제' }))
+    expect(screen.getByRole('checkbox')).not.toBeChecked()
     await user.click(screen.getByRole('button', { name: '다음' }))
     await user.click(screen.getByRole('button', { name: '입력 내용 확인하기' }))
     expect(await screen.findByLabelText('재질 (선택)')).toHaveValue('합성 가죽')
@@ -411,14 +434,87 @@ describe('NewSearchCardPage', () => {
     expect(mockedUpload).toHaveBeenCalledTimes(2)
     expect(mockedDeleteImage).toHaveBeenCalledTimes(1)
     expect(mockedDeleteImage).toHaveBeenCalledWith(501)
-    expect(mockedAnalysis).toHaveBeenLastCalledWith(expect.objectContaining({ imageIds: [502] }))
+    expect(mockedAnalysis).toHaveBeenLastCalledWith(
+      expect.objectContaining({ imageIds: [], photoAnalysisConsent: false }),
+    )
     expect(mockedCreate).toHaveBeenCalledWith(
       expect.objectContaining({
         imageIds: [502],
+        photoAnalysisConsent: false,
         material: '합성 가죽',
         analysisId: 812,
       }),
     )
+  })
+
+  it('미동의 사진은 제안 확인 때 업로드하지 않고 최종 저장 시 카드에만 첨부한다', async () => {
+    const user = userEvent.setup()
+    mockedUpload.mockResolvedValue({ imageId: 501, imageUrl: '/a', imageType: 'ACTUAL' })
+    mockedAnalysis.mockResolvedValue({
+      ...textAnalysis,
+      itemName: '남색 지갑',
+      colors: ['남색', '검정'],
+    })
+    await reviewCard(user, [new File(['a'], 'front.png', { type: 'image/png' })])
+    expect(mockedUpload).not.toHaveBeenCalled()
+    expect(mockedAnalysis).toHaveBeenCalledWith(
+      expect.objectContaining({ imageIds: [], photoAnalysisConsent: false }),
+    )
+    expect(screen.getByLabelText('물품명')).toHaveValue('카드지갑')
+    await user.click(screen.getByRole('button', { name: '물품명 적용' }))
+    await user.click(screen.getByRole('button', { name: '대표 색상 적용' }))
+    await user.click(screen.getByRole('button', { name: '대표 색상 되돌리기' }))
+    await user.click(screen.getByRole('button', { name: '이 내용으로 수색 시작' }))
+    await screen.findByRole('link', { name: '등록한 수색카드 보기' })
+    expect(mockedUpload).toHaveBeenCalledTimes(1)
+    expect(mockedCreate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        itemName: '남색 지갑',
+        color: ['남색'],
+        material: null,
+        imageIds: [501],
+        photoAnalysisConsent: false,
+      }),
+    )
+  })
+
+  it('직접 확인 후 사진 업로드만 실패하면 입력 기록을 다시 만들지 않고 재시도한다', async () => {
+    const user = userEvent.setup()
+    mockedUpload
+      .mockRejectedValueOnce(new Error())
+      .mockResolvedValue({ imageId: 501, imageUrl: '/a', imageType: 'ACTUAL' })
+    await fillCard(user, [new File(['a'], 'front.png', { type: 'image/png' })])
+    await user.click(screen.getByRole('button', { name: '분석 없이 직접 확인' }))
+    await user.click(await screen.findByRole('button', { name: '이 내용으로 수색 시작' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('실패한 사진만')
+    expect(mockedCreate).not.toHaveBeenCalled()
+    await user.click(screen.getByRole('button', { name: '이 내용으로 수색 시작' }))
+    await screen.findByRole('link', { name: '등록한 수색카드 보기' })
+    expect(mockedManual).toHaveBeenCalledTimes(1)
+    expect(mockedUpload).toHaveBeenCalledTimes(2)
+  })
+
+  it('직접 확인 후 등록할 때 사진 분석 동의를 후보 비교에 전달한다', async () => {
+    const user = userEvent.setup()
+    mockedUpload.mockResolvedValue({ imageId: 501, imageUrl: '/a', imageType: 'ACTUAL' })
+    await fillCard(user, [new File(['a'], 'front.png', { type: 'image/png' })], true)
+    await user.click(screen.getByRole('button', { name: '분석 없이 직접 확인' }))
+    await user.click(await screen.findByRole('button', { name: '이 내용으로 수색 시작' }))
+    await screen.findByRole('link', { name: '등록한 수색카드 보기' })
+    expect(mockedAnalysis).not.toHaveBeenCalled()
+    expect(mockedCreate).toHaveBeenCalledWith(
+      expect.objectContaining({ imageIds: [501], photoAnalysisConsent: true }),
+    )
+  })
+
+  it('동의 설정을 처리하지 못하는 서버에는 미동의 사진을 전송하지 않는다', async () => {
+    const user = userEvent.setup()
+    mockedAnalysis.mockResolvedValue({ ...textAnalysis, photoAnalysisConsentSupported: undefined })
+    await reviewCard(user, [new File(['a'], 'front.png', { type: 'image/png' })])
+    await user.click(screen.getByRole('button', { name: '이 내용으로 수색 시작' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent(/사진 분석 설정/)
+    expect(mockedUpload).not.toHaveBeenCalled()
+    expect(mockedCreate).not.toHaveBeenCalled()
   })
 
   it('분석을 거치지 않고 사진 없이 입력을 확인하고 수정해서 등록할 수 있다', async () => {
@@ -543,9 +639,11 @@ describe('NewSearchCardPage', () => {
     mockedDeleteImage.mockResolvedValue(null)
     const front = new File(['a'], 'front.png', { type: 'image/png' })
     const back = new File(['b'], 'back.png', { type: 'image/png' })
-    await reviewCard(user, [front])
+    await reviewCard(user, [front], true)
     await user.click(screen.getByRole('button', { name: '사진·분실 정보 수정' }))
     await user.upload(screen.getByLabelText(/사진 추가/), back)
+    expect(screen.getByRole('checkbox')).not.toBeChecked()
+    await user.click(screen.getByRole('checkbox'))
     await user.click(screen.getByRole('button', { name: '다음' }))
     await user.click(screen.getByRole('button', { name: '입력 내용 확인하기' }))
     expect(await screen.findByRole('alert')).toHaveTextContent('분석 서버에 연결하지 못했어요.')
@@ -622,6 +720,7 @@ describe('NewSearchCardPage', () => {
       new File(['front'], 'wallet-front.png', { type: 'image/png' }),
       new File(['back'], 'wallet-back.png', { type: 'image/png' }),
     ])
+    await user.click(screen.getByRole('checkbox'))
     await user.type(screen.getByLabelText('기억나는 특징'), '모서리에 긁힌 자국이 있어요')
     await user.click(screen.getByRole('button', { name: '다음' }))
     await user.type(screen.getByLabelText('날짜'), '2026-08-17')

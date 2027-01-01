@@ -70,6 +70,16 @@ describe('SearchCardDetailPage', () => {
     mockedMarkSearchCardFound.mockReset()
   })
 
+  it.each([
+    [true, '동의함'],
+    [false, '동의하지 않음'],
+    [undefined, '설정 미확인'],
+  ] as const)('첨부 사진의 분석 동의 상태를 구분한다 (%s)', async (consent, label) => {
+    mockedGetSearchCard.mockResolvedValue({ ...searchCard, photoAnalysisConsent: consent })
+    renderPage('/search-cards/12')
+    expect((await screen.findByText('사진 분석')).closest('div')).toHaveTextContent(label)
+  })
+
   it('수색카드 상세 정보와 후보 목록 링크를 표시한다', async () => {
     mockedGetSearchCard.mockResolvedValue(searchCard)
     renderPage('/search-cards/12')

@@ -97,6 +97,7 @@ describe('SearchCardEditPage', () => {
     mockedGetSearchCard.mockReset()
     mockedManual.mockReset().mockResolvedValue({
       analysisId: 903,
+      photoAnalysisConsentSupported: true,
       category: searchCard.category,
       itemName: searchCard.itemName,
       colors: searchCard.colors,
@@ -108,6 +109,7 @@ describe('SearchCardEditPage', () => {
     })
     mockedAnalyze.mockReset().mockResolvedValue({
       analysisId: 802,
+      photoAnalysisConsentSupported: true,
       category: 'WALLET',
       itemName: '카드지갑',
       colors: ['검정'],
@@ -142,14 +144,18 @@ describe('SearchCardEditPage', () => {
 
     await user.clear(itemNameInput)
     await user.type(itemNameInput, '검정 카드지갑')
-    await user.click(screen.getByRole('button', { name: '변경사항 저장' }))
+    await user.click(screen.getByRole('button', { name: 'AI 제안 확인' }))
+    await screen.findByRole('button', { name: '변경사항 저장' })
+    expect(mockedUpdateSearchCard).not.toHaveBeenCalled()
+    await user.click(await screen.findByRole('button', { name: '변경사항 저장' }))
 
     await waitFor(() => expect(mockedUpdateSearchCard).toHaveBeenCalledTimes(1))
     expect(mockedAnalyze).toHaveBeenCalledWith(
       expect.objectContaining({
         itemName: '검정 카드지갑',
         featureDescription: searchCard.featureDescription,
-        imageIds: [310],
+        imageIds: [],
+        photoAnalysisConsent: false,
       }),
     )
     expect(mockedAnalyze.mock.calls[0][0]).not.toHaveProperty('material')
@@ -157,6 +163,7 @@ describe('SearchCardEditPage', () => {
       12,
       expect.objectContaining({
         analysisId: 802,
+        photoAnalysisConsent: false,
         material: '가죽',
         category: 'WALLET',
         itemName: '검정 카드지갑',
@@ -172,6 +179,220 @@ describe('SearchCardEditPage', () => {
     expect(client.getQueryData(['candidate-check', 12])).toBeUndefined()
   })
 
+  it('제안을 골라 반영한 다음 직접 고친 값과 검토한 분석 ID로 한 번만 저장한다', async () => {
+    const user = userEvent.setup()
+    mockedGetSearchCard.mockResolvedValue(searchCard)
+    renderPage('/search-cards/12/edit')
+
+    expect(await screen.findByRole('checkbox')).not.toBeChecked()
+    await user.click(screen.getByRole('button', { name: 'AI 제안 확인' }))
+    await user.click(await screen.findByRole('button', { name: '물품명 적용' }))
+    expect(screen.getByLabelText('물품명')).toHaveValue('카드지갑')
+    expect(screen.getByLabelText('대표 색상')).toHaveValue('남색, 검정')
+    await user.click(screen.getByRole('button', { name: '물품명 되돌리기' }))
+    expect(screen.getByLabelText('물품명')).toHaveValue(searchCard.itemName)
+    await user.click(screen.getByRole('button', { name: '대표 색상 적용' }))
+    await user.type(screen.getByLabelText('물품명'), ' 분실')
+    expect(mockedUpdateSearchCard).not.toHaveBeenCalled()
+    await user.click(screen.getByRole('button', { name: '변경사항 저장' }))
+    await screen.findByText('상세 화면')
+    expect(mockedAnalyze).toHaveBeenCalledTimes(1)
+    expect(mockedManual).not.toHaveBeenCalled()
+    expect(mockedUpdateSearchCard).toHaveBeenCalledExactlyOnceWith(
+      12,
+      expect.objectContaining({
+        analysisId: 802,
+        itemName: '남색 카드지갑 분실',
+        color: ['검정'],
+        photoAnalysisConsent: false,
+      }),
+    )
+  })
+
+  it('다시 분석할 때 사용자가 수정한 내용을 보내고 마지막으로 검토한 결과만 저장한다', async () => {
+    const user = userEvent.setup()
+    mockedGetSearchCard.mockResolvedValue(searchCard)
+    renderPage('/search-cards/12/edit')
+    await user.click(await screen.findByRole('button', { name: 'AI 제안 확인' }))
+    await user.click(await screen.findByRole('button', { name: '물품명 적용' }))
+    await user.type(screen.getByLabelText('물품명'), ' 분실')
+    mockedAnalyze.mockResolvedValueOnce({
+      analysisId: 804,
+      photoAnalysisConsentSupported: true,
+      category: 'WALLET',
+      itemName: '지갑',
+      colors: [],
+      brand: null,
+      materials: ['천'],
+      ocrText: null,
+      features: [],
+      modelVersion: 'v2',
+    })
+    await user.click(screen.getByRole('button', { name: '다시 분석' }))
+    await user.click(await screen.findByRole('button', { name: '천' }))
+    expect(mockedAnalyze).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        itemName: '카드지갑 분실',
+        imageIds: [],
+        photoAnalysisConsent: false,
+      }),
+    )
+    expect(mockedUpdateSearchCard).not.toHaveBeenCalled()
+    await user.click(screen.getByRole('button', { name: '변경사항 저장' }))
+    await screen.findByText('상세 화면')
+    expect(mockedUpdateSearchCard).toHaveBeenCalledExactlyOnceWith(
+      12,
+      expect.objectContaining({ analysisId: 804, material: '천', itemName: '카드지갑 분실' }),
+    )
+  })
+
+  it('기존 사진 동의를 해제하면 제안을 비우고 사진은 그대로 두고 동의만 철회할 수 있다', async () => {
+    const user = userEvent.setup()
+    mockedGetSearchCard
+      .mockResolvedValueOnce({ ...searchCard, photoAnalysisConsent: true })
+      .mockResolvedValue({ ...searchCard, photoAnalysisConsent: false })
+    renderPage('/search-cards/12/edit')
+    expect(await screen.findByRole('checkbox')).toBeChecked()
+    await user.click(screen.getByRole('button', { name: 'AI 제안 확인' }))
+    await screen.findByRole('button', { name: '물품명 적용' })
+    expect(mockedAnalyze).toHaveBeenCalledWith(
+      expect.objectContaining({ imageIds: [310], photoAnalysisConsent: true }),
+    )
+    await user.click(screen.getByRole('checkbox'))
+    expect(screen.queryByRole('button', { name: '물품명 적용' })).not.toBeInTheDocument()
+    expect(screen.getByRole('status')).toHaveTextContent('저장하면 기존 사진 분석 동의가 철회돼요')
+    await user.click(screen.getByRole('button', { name: '분석 없이 저장' }))
+    await screen.findByText('상세 화면')
+    expect(mockedManual).toHaveBeenCalledWith(
+      expect.objectContaining({ imageIds: [], photoAnalysisConsent: false }),
+    )
+    expect(mockedUpdateSearchCard).toHaveBeenCalledExactlyOnceWith(
+      12,
+      expect.objectContaining({ analysisId: 903, photoAnalysisConsent: false }),
+    )
+    expect(mockedUpdateSearchCard.mock.calls[0][1]).not.toHaveProperty('imageIds')
+    expect(removeUpload).not.toHaveBeenCalled()
+  })
+
+  it('철회 후에도 서버에 동의가 남아 있으면 수정 완료로 표시하지 않는다', async () => {
+    const user = userEvent.setup()
+    mockedGetSearchCard.mockResolvedValue({ ...searchCard, photoAnalysisConsent: true })
+    renderPage('/search-cards/12/edit')
+    await user.click(await screen.findByRole('checkbox'))
+    await user.click(screen.getByRole('button', { name: '분석 없이 저장' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent(/사진 분석 동의/)
+    expect(screen.queryByText('상세 화면')).not.toBeInTheDocument()
+  })
+
+  it('사진에 동의하지 않고 글로만 제안을 확인한 뒤 취소하면 임시 파일도 올리지 않는다', async () => {
+    const user = userEvent.setup()
+    mockedGetSearchCard.mockResolvedValue(searchCard)
+    renderPage('/search-cards/12/edit')
+    await user.upload(await screen.findByLabelText('사진 추가'), file)
+    await user.click(screen.getByRole('button', { name: 'AI 제안 확인' }))
+    await screen.findByRole('button', { name: '변경사항 저장' })
+    expect(mockedAnalyze).toHaveBeenCalledWith(
+      expect.objectContaining({ imageIds: [], photoAnalysisConsent: false }),
+    )
+    await user.click(screen.getByRole('link', { name: '취소' }))
+    await screen.findByText('상세 화면')
+    expect(upload).not.toHaveBeenCalled()
+    expect(mockedUpdateSearchCard).not.toHaveBeenCalled()
+  })
+
+  it('제안 확인 후 사진을 교체하면 이전 동의와 제안을 사용하지 않는다', async () => {
+    const user = userEvent.setup()
+    mockedGetSearchCard
+      .mockResolvedValueOnce({ ...searchCard, photoAnalysisConsent: true })
+      .mockResolvedValueOnce({
+        ...searchCard,
+        photoAnalysisConsent: false,
+        images: [{ id: 311, imageUrl: '/new.jpg', imageType: 'ACTUAL' }],
+      })
+    renderPage('/search-cards/12/edit')
+    await user.click(await screen.findByRole('button', { name: 'AI 제안 확인' }))
+    await screen.findByRole('button', { name: '변경사항 저장' })
+    await user.upload(screen.getByLabelText('사진 1 교체'), file)
+    expect(screen.getByRole('checkbox')).not.toBeChecked()
+    expect(screen.queryByRole('button', { name: '변경사항 저장' })).not.toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: '분석 없이 저장' }))
+    await screen.findByText('상세 화면')
+    expect(mockedManual).toHaveBeenCalledWith(
+      expect.objectContaining({ imageIds: [], photoAnalysisConsent: false }),
+    )
+    expect(mockedUpdateSearchCard).toHaveBeenCalledWith(
+      12,
+      expect.objectContaining({ imageIds: [311], photoAnalysisConsent: false, analysisId: 903 }),
+    )
+  })
+
+  it('사진 분석 동의 후 저장할 때 열었던 카드 버전과 동의한 사진을 지정하고 충돌을 안내한다', async () => {
+    const user = userEvent.setup()
+    mockedGetSearchCard.mockResolvedValue({
+      ...searchCard,
+      analysis: { analysisId: 105, features: [], modelVersion: 'manual-v1' },
+    })
+    mockedUpdateSearchCard.mockRejectedValueOnce(new ApiError('충돌', 'COMMON4091', 409))
+    renderPage('/search-cards/12/edit')
+    await user.click(await screen.findByRole('checkbox'))
+    await user.click(screen.getByRole('button', { name: '분석 없이 저장' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent(/수정 화면을 다시 열어/)
+    expect(mockedUpdateSearchCard).toHaveBeenCalledWith(
+      12,
+      expect.objectContaining({
+        expectedAnalysisId: 105,
+        analysisId: 903,
+        imageIds: [310],
+        photoAnalysisConsent: true,
+      }),
+    )
+    expect(screen.queryByText('상세 화면')).not.toBeInTheDocument()
+  })
+
+  it('동의를 철회한 최신 카드가 있으면 예전 화면에서 사진을 분석하지 않는다', async () => {
+    const user = userEvent.setup()
+    const initial = {
+      ...searchCard,
+      photoAnalysisConsent: true,
+      analysis: { analysisId: 105, features: [], modelVersion: 'manual-v1' },
+    }
+    mockedGetSearchCard.mockResolvedValueOnce(initial).mockResolvedValue({
+      ...initial,
+      photoAnalysisConsent: false,
+      analysis: { ...initial.analysis, analysisId: 106 },
+    })
+    renderPage('/search-cards/12/edit')
+    await user.click(await screen.findByRole('button', { name: 'AI 제안 확인' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent(/수정 화면을 다시 열어/)
+    expect(mockedAnalyze).not.toHaveBeenCalled()
+  })
+
+  it.each(['추가', '삭제'])(
+    '구버전 서버에서 사진 %s 시 미동의 사진 업로드와 저장을 건너뛴다',
+    async (change) => {
+      const user = userEvent.setup()
+      mockedGetSearchCard.mockResolvedValue(searchCard)
+      mockedManual.mockResolvedValueOnce({
+        analysisId: 905,
+        category: 'WALLET',
+        itemName: '카드지갑',
+        colors: [],
+        brand: null,
+        materials: [],
+        ocrText: null,
+        features: [],
+        modelVersion: 'manual-v1',
+      })
+      renderPage('/search-cards/12/edit')
+      if (change === '추가') await user.upload(await screen.findByLabelText('사진 추가'), file)
+      else await user.click(await screen.findByRole('button', { name: '사진 1 삭제' }))
+      await user.click(await screen.findByRole('button', { name: '분석 없이 저장' }))
+      expect(await screen.findByRole('alert')).toHaveTextContent(/사진/)
+      expect(upload).not.toHaveBeenCalled()
+      expect(mockedUpdateSearchCard).not.toHaveBeenCalled()
+    },
+  )
+
   it('기존 사진은 다시 올리지 않고 새 사진과 함께 분석·저장한다', async () => {
     const user = userEvent.setup()
     mockedGetSearchCard.mockResolvedValueOnce(searchCard).mockResolvedValueOnce({
@@ -185,13 +406,18 @@ describe('SearchCardEditPage', () => {
     await user.upload(await screen.findByLabelText('사진 추가'), file)
     await user.selectOptions(screen.getByRole('combobox', { name: '사진 2 종류' }), 'REFERENCE')
     expect(upload).not.toHaveBeenCalled()
-    await user.click(screen.getByRole('button', { name: '변경사항 저장' }))
+    expect(screen.getByRole('checkbox')).not.toBeChecked()
+    await user.click(screen.getByRole('checkbox'))
+    await user.click(screen.getByRole('button', { name: 'AI 제안 확인' }))
+    await user.click(await screen.findByRole('button', { name: '변경사항 저장' }))
     await screen.findByText('상세 화면')
     expect(upload).toHaveBeenCalledExactlyOnceWith(file, 'REFERENCE')
-    expect(mockedAnalyze).toHaveBeenCalledWith(expect.objectContaining({ imageIds: [310, 311] }))
+    expect(mockedAnalyze).toHaveBeenCalledWith(
+      expect.objectContaining({ imageIds: [310, 311], photoAnalysisConsent: true }),
+    )
     expect(mockedUpdateSearchCard).toHaveBeenCalledWith(
       12,
-      expect.objectContaining({ imageIds: [310, 311] }),
+      expect.objectContaining({ imageIds: [310, 311], photoAnalysisConsent: true }),
     )
     expect(removeUpload).not.toHaveBeenCalled()
   })
@@ -206,13 +432,17 @@ describe('SearchCardEditPage', () => {
     expect(await screen.findByRole('img', { name: '사진 1' })).toHaveAttribute('src', '/wallet.jpg')
     await user.upload(screen.getByLabelText('사진 1 교체'), file)
     expect(screen.getByText(file.name)).toBeInTheDocument()
-    await user.click(screen.getByRole('button', { name: '변경사항 저장' }))
+    await user.click(screen.getByRole('checkbox'))
+    await user.click(screen.getByRole('button', { name: 'AI 제안 확인' }))
+    await user.click(await screen.findByRole('button', { name: '변경사항 저장' }))
     await screen.findByText('상세 화면')
     expect(upload).toHaveBeenCalledExactlyOnceWith(file, 'ACTUAL')
-    expect(mockedAnalyze).toHaveBeenCalledWith(expect.objectContaining({ imageIds: [311] }))
+    expect(mockedAnalyze).toHaveBeenCalledWith(
+      expect.objectContaining({ imageIds: [311], photoAnalysisConsent: true }),
+    )
     expect(mockedUpdateSearchCard).toHaveBeenCalledWith(
       12,
-      expect.objectContaining({ imageIds: [311] }),
+      expect.objectContaining({ imageIds: [311], photoAnalysisConsent: true }),
     )
     expect(removeUpload).not.toHaveBeenCalled()
   })
@@ -224,12 +454,16 @@ describe('SearchCardEditPage', () => {
       .mockResolvedValueOnce({ ...searchCard, images: [] })
     renderPage('/search-cards/12/edit')
     await user.click(await screen.findByRole('button', { name: '사진 1 삭제' }))
-    await user.click(screen.getByRole('button', { name: '변경사항 저장' }))
+    expect(screen.queryByRole('checkbox')).not.toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'AI 제안 확인' }))
+    await user.click(await screen.findByRole('button', { name: '변경사항 저장' }))
     await screen.findByText('상세 화면')
-    expect(mockedAnalyze).toHaveBeenCalledWith(expect.objectContaining({ imageIds: [] }))
+    expect(mockedAnalyze).toHaveBeenCalledWith(
+      expect.objectContaining({ imageIds: [], photoAnalysisConsent: false }),
+    )
     expect(mockedUpdateSearchCard).toHaveBeenCalledWith(
       12,
-      expect.objectContaining({ imageIds: [] }),
+      expect.objectContaining({ imageIds: [], photoAnalysisConsent: false }),
     )
     expect(removeUpload).not.toHaveBeenCalled()
   })
@@ -247,6 +481,35 @@ describe('SearchCardEditPage', () => {
     expect(upload).not.toHaveBeenCalled()
     expect(removeUpload).not.toHaveBeenCalled()
     expect(mockedUpdateSearchCard).not.toHaveBeenCalled()
+  })
+
+  it('글로 제안을 검토한 뒤 사진 업로드가 실패하면 검토를 반복하지 않고 저장을 재시도한다', async () => {
+    const user = userEvent.setup()
+    mockedGetSearchCard.mockResolvedValueOnce(searchCard).mockResolvedValueOnce({
+      ...searchCard,
+      images: [{ id: 311, imageUrl: '/new.jpg', imageType: 'ACTUAL' }],
+    })
+    upload.mockRejectedValueOnce(new Error('업로드 실패'))
+    renderPage('/search-cards/12/edit')
+    await user.upload(await screen.findByLabelText('사진 1 교체'), file)
+    await user.click(screen.getByRole('button', { name: 'AI 제안 확인' }))
+    await user.click(await screen.findByRole('button', { name: '물품명 적용' }))
+    await user.click(screen.getByRole('button', { name: '변경사항 저장' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('사진을 올리지 못했어요')
+    expect(screen.getByLabelText('물품명')).toHaveValue('카드지갑')
+    expect(mockedUpdateSearchCard).not.toHaveBeenCalled()
+    await user.click(screen.getByRole('button', { name: '변경사항 저장' }))
+    await screen.findByText('상세 화면')
+    expect(mockedAnalyze).toHaveBeenCalledOnce()
+    expect(mockedUpdateSearchCard).toHaveBeenCalledExactlyOnceWith(
+      12,
+      expect.objectContaining({
+        analysisId: 802,
+        itemName: '카드지갑',
+        imageIds: [311],
+        photoAnalysisConsent: false,
+      }),
+    )
   })
 
   it('사진 개수·형식·크기를 검사하고 기존 사진을 유지한다', async () => {
@@ -277,11 +540,11 @@ describe('SearchCardEditPage', () => {
     await screen.findByText('상세 화면')
     expect(mockedAnalyze).not.toHaveBeenCalled()
     expect(mockedManual).toHaveBeenCalledExactlyOnceWith(
-      expect.objectContaining({ imageIds: [310] }),
+      expect.objectContaining({ imageIds: [], photoAnalysisConsent: false }),
     )
     expect(mockedUpdateSearchCard).toHaveBeenCalledExactlyOnceWith(
       12,
-      expect.objectContaining({ material: '천', analysisId: 903 }),
+      expect.objectContaining({ material: '천', analysisId: 903, photoAnalysisConsent: false }),
     )
     expect(mockedUpdateSearchCard.mock.calls[0][1]).not.toHaveProperty('imageIds')
   })
@@ -307,19 +570,21 @@ describe('SearchCardEditPage', () => {
         await screen.findByLabelText('사진 추가'),
         step === '업로드' ? [file, new File(['x'], 'back.jpg', { type: 'image/jpeg' })] : file,
       )
-      await user.click(screen.getByRole('button', { name: '변경사항 저장' }))
+      await user.click(screen.getByRole('checkbox'))
+      await user.click(screen.getByRole('button', { name: 'AI 제안 확인' }))
       await screen.findByRole('alert')
       expect(screen.getByText(file.name)).toBeInTheDocument()
       if (!more) expect(screen.getByRole('alert')).toHaveTextContent('분석 없이 저장')
       expect(mockedUpdateSearchCard).not.toHaveBeenCalled()
+      await user.click(screen.getByRole('checkbox'))
       await user.click(screen.getByRole('button', { name: '분석 없이 저장' }))
       await screen.findByText('상세 화면')
       expect(mockedManual).toHaveBeenCalledExactlyOnceWith(
-        expect.objectContaining({ imageIds: ids }),
+        expect.objectContaining({ imageIds: [], photoAnalysisConsent: false }),
       )
       expect(mockedUpdateSearchCard).toHaveBeenCalledExactlyOnceWith(
         12,
-        expect.objectContaining({ imageIds: ids, analysisId: 903 }),
+        expect.objectContaining({ imageIds: ids, analysisId: 903, photoAnalysisConsent: false }),
       )
       expect(upload).toHaveBeenCalledTimes(more ? 3 : 1)
       expect(removeUpload).not.toHaveBeenCalled()
@@ -344,7 +609,8 @@ describe('SearchCardEditPage', () => {
     mockedAnalyze.mockRejectedValueOnce(new Error())
     renderPage('/search-cards/12/edit')
     await user.upload(await screen.findByLabelText('사진 추가'), file)
-    await user.click(screen.getByRole('button', { name: '변경사항 저장' }))
+    await user.click(screen.getByRole('checkbox'))
+    await user.click(screen.getByRole('button', { name: 'AI 제안 확인' }))
     await screen.findByRole('alert')
     expect(removeUpload).not.toHaveBeenCalled()
     await user.click(screen.getByRole('link', { name: '취소' }))
@@ -364,7 +630,8 @@ describe('SearchCardEditPage', () => {
     )
     renderPage('/search-cards/12/edit')
     await user.upload(await screen.findByLabelText('사진 추가'), file)
-    await user.click(screen.getByRole('button', { name: '변경사항 저장' }))
+    await user.click(screen.getByRole('checkbox'))
+    await user.click(screen.getByRole('button', { name: 'AI 제안 확인' }))
     await waitFor(() => expect(upload).toHaveBeenCalled())
     await user.click(screen.getByRole('link', { name: '수색카드 상세로 돌아가기' }))
     await screen.findByText('상세 화면')
@@ -387,7 +654,8 @@ describe('SearchCardEditPage', () => {
           .mockRejectedValueOnce(new Error('실패'))
       renderPage('/search-cards/12/edit')
       await user.upload(await screen.findByLabelText('사진 추가'), file)
-      await user.click(screen.getByRole('button', { name: '변경사항 저장' }))
+      await user.click(screen.getByRole('button', { name: 'AI 제안 확인' }))
+      await user.click(await screen.findByRole('button', { name: '변경사항 저장' }))
       expect(await screen.findByText(/사진 변경을 확인하지 못했어요/)).toBeInTheDocument()
       expect(screen.queryByText('상세 화면')).not.toBeInTheDocument()
       expect(removeUpload).not.toHaveBeenCalled()
@@ -399,6 +667,7 @@ describe('SearchCardEditPage', () => {
     mockedGetSearchCard.mockResolvedValue(searchCard)
     mockedAnalyze.mockResolvedValueOnce({
       analysisId: 805,
+      photoAnalysisConsentSupported: true,
       category: 'WALLET',
       itemName: searchCard.itemName,
       colors: searchCard.colors,
@@ -414,7 +683,8 @@ describe('SearchCardEditPage', () => {
     expect(material).toHaveValue('가죽')
     await user.clear(material)
     await user.type(material, '인조 가죽')
-    await user.click(screen.getByRole('button', { name: '변경사항 저장' }))
+    await user.click(screen.getByRole('button', { name: 'AI 제안 확인' }))
+    await user.click(await screen.findByRole('button', { name: '변경사항 저장' }))
     await screen.findByText('상세 화면')
 
     expect(mockedUpdateSearchCard).toHaveBeenCalledWith(
@@ -423,7 +693,7 @@ describe('SearchCardEditPage', () => {
     )
   })
 
-  it.each(['변경사항 저장', '분석 없이 저장'])(
+  it.each(['AI 제안 확인', '분석 없이 저장'])(
     '%s 시 필수 정보가 없으면 API를 호출하지 않고 오류를 표시한다',
     async (action) => {
       const user = userEvent.setup()
@@ -458,6 +728,7 @@ describe('SearchCardEditPage', () => {
     client.setQueryData(['candidates', 13], { pages: [] })
     client.setQueryData(['candidate', 302], { searchCardId: 13 })
 
+    await user.click(await screen.findByRole('button', { name: 'AI 제안 확인' }))
     await user.click(await screen.findByRole('button', { name: '변경사항 저장' }))
     await screen.findByText('상세 화면')
 
@@ -481,7 +752,9 @@ describe('SearchCardEditPage', () => {
     const input = await screen.findByRole('textbox', { name: '물품명' })
     await user.clear(input)
     await user.type(input, '새 지갑')
-    await user.click(screen.getByRole('button', { name: '변경사항 저장' }))
+    await user.click(screen.getByRole('button', { name: 'AI 제안 확인' }))
+    if (step === '수정')
+      await user.click(await screen.findByRole('button', { name: '변경사항 저장' }))
 
     expect(await screen.findByRole('alert')).toHaveTextContent('저장하지 못했어요')
     expect(input).toHaveValue('새 지갑')
@@ -498,6 +771,7 @@ describe('SearchCardEditPage', () => {
       .mockResolvedValueOnce(searchCard)
       .mockRejectedValueOnce(new Error('조회 실패'))
     const client = renderPage('/search-cards/12/edit')
+    await user.click(await screen.findByRole('button', { name: 'AI 제안 확인' }))
     await user.click(await screen.findByRole('button', { name: '변경사항 저장' }))
 
     expect(await screen.findByText('상세 화면')).toBeInTheDocument()
@@ -514,13 +788,14 @@ describe('SearchCardEditPage', () => {
     const placeNameInput = await screen.findByRole('textbox', { name: '장소명' })
     await user.clear(placeNameInput)
     await user.type(placeNameInput, '서울시청')
-    await user.click(screen.getByRole('button', { name: '변경사항 저장' }))
+    await user.click(screen.getByRole('button', { name: 'AI 제안 확인' }))
 
     expect(screen.getByText('카카오맵 검색 결과에서 장소를 선택해 주세요.')).toBeInTheDocument()
     expect(mockedUpdateSearchCard).not.toHaveBeenCalled()
 
     await user.click(screen.getByRole('button', { name: '테스트 장소 선택' }))
-    await user.click(screen.getByRole('button', { name: '변경사항 저장' }))
+    await user.click(screen.getByRole('button', { name: 'AI 제안 확인' }))
+    await user.click(await screen.findByRole('button', { name: '변경사항 저장' }))
 
     await waitFor(() => expect(mockedUpdateSearchCard).toHaveBeenCalledTimes(1))
     expect(mockedAnalyze).toHaveBeenCalledWith(expect.objectContaining({ imageIds: [] }))
@@ -556,7 +831,7 @@ describe('SearchCardEditPage', () => {
       'href',
       '/search-cards/12',
     )
-    expect(screen.queryByRole('button', { name: '변경사항 저장' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'AI 제안 확인' })).not.toBeInTheDocument()
   })
 })
 

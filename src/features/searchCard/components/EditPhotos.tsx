@@ -50,7 +50,11 @@ export function EditPhotos({ initial, photos, changed, disabled, onChange }: Pro
   return (
     <SearchSection title="사진 (선택)">
       <div className="edit-photos">
-        <p>저장 전 특징 분석에는 입력한 글만 사용해요.</p>
+        {photos.length > 0 ? (
+          <p>사진을 바꾸면 분석 동의가 해제돼요.</p>
+        ) : (
+          <p>사진이 없어도 입력한 특징으로 수색할 수 있어요.</p>
+        )}
         {photos.length > 0 && (
           <ul>
             {photos.map((photo, index) => {

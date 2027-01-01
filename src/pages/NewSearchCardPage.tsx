@@ -1,5 +1,5 @@
 import { skipToken, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Check, ChevronLeft, ChevronRight, ImagePlus, RefreshCw, X } from 'lucide-react'
+import { Check, ChevronLeft, ChevronRight, ImagePlus, X } from 'lucide-react'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Link, useLocation } from 'react-router-dom'
 
@@ -14,7 +14,6 @@ import { getMatchingNotice } from '../features/candidate/model/matchingStatus'
 import {
   createSearchCard,
   getSearchCardAnalysis,
-  requestManualSearchCardAnalysis,
   requestSearchCardAnalysis,
   type CreatedSearchCard,
   type CreateSearchCardRequest,
@@ -22,7 +21,10 @@ import {
   type SearchCardAnalysisRequest,
   type SearchCardDetail,
 } from '../features/searchCard/api/searchCardApi'
+import { AnalysisSuggestions } from '../features/searchCard/components/AnalysisSuggestions'
+import { PhotoConsent } from '../features/searchCard/components/PhotoConsent'
 import { useDraftImages } from '../features/searchCard/api/useDraftImages'
+import { useManualAnalysis } from '../features/searchCard/api/useManualAnalysis'
 import {
   getLostTimes,
   initialSearchCardDraft,
@@ -32,7 +34,7 @@ import {
 import {
   isManualAnalysis,
   isTextAnalysis,
-  formatAnalysisFeatures,
+  assertPhotoConsentSupport,
 } from '../features/searchCard/model/searchCardAnalysis'
 import {
   basicInfoSchema,
@@ -66,12 +68,11 @@ export function NewSearchCardPage() {
   const [draft, setDraft] = useState<SearchCardDraft>(initialSearchCardDraft)
   const [errors, setErrors] = useState<FieldErrors>({})
   const [analysis, setAnalysis] = useState<SearchCardAnalysis | null>(null)
+  const manualAnalysis = useManualAnalysis()
   const uploads = useDraftImages(draft.images)
-  const [imageIds, setImageIds] = useState<number[]>([])
-  // An empty override means the user explicitly cleared the suggestion.
-  const [materialOverride, setMaterialOverride] = useState<string | null>(null)
-  const suggestedMaterial = analysis?.materials.length === 1 ? analysis.materials[0] : ''
-  const material = materialOverride ?? suggestedMaterial
+  const [photoConsent, setPhotoConsent] = useState(false)
+  const consent = draft.images.length > 0 && photoConsent
+  const [material, setMaterial] = useState('')
   const [createdCard, setCreatedCard] = useState<CreatedSearchCard | null>(null)
   const [isSubmitting, setIsSubmitting] = useState(false)
   const [isRefreshingAnalysis, setIsRefreshingAnalysis] = useState(false)
@@ -85,6 +86,7 @@ export function NewSearchCardPage() {
     key: Key,
     value: SearchCardDraft[Key],
   ) => {
+    if (key === 'images') setPhotoConsent(false)
     setDraft((current) => ({ ...current, [key]: value }))
     setErrors((current) => ({
       ...current,
@@ -163,12 +165,12 @@ export function NewSearchCardPage() {
     setIsSubmitting(true)
     let analyzing = false
     try {
-      const ids = await uploads.prepare()
+      // Text-only review does not need to upload attachments before confirmation.
+      const ids = consent && !manual ? await uploads.prepare() : []
       analyzing = !manual
       const result = manual
         ? null
-        : await requestSearchCardAnalysis(buildAnalysisPayload(draft, ids))
-      setImageIds(ids)
+        : await requestSearchCardAnalysis(buildAnalysisPayload(draft, ids, consent))
       setAnalysis(result)
       setStep(4)
     } catch (error) {
@@ -212,11 +214,23 @@ export function NewSearchCardPage() {
       // The server uses the analysis ID to reject duplicate creates. Never issue a
       // fresh ID when the original request might already have committed.
       if (!request) {
-        const payload = buildAnalysisPayload(draft, imageIds)
-        const record = analysis ?? (await requestManualSearchCardAnalysis(payload))
+        const payload = buildAnalysisPayload(draft, [], consent)
+        // A manual record only captures the reviewed text. Candidate matching uses
+        // the actual attachments and consent on the final create request.
+        const record = analysis ?? (await manualAnalysis.prepare(payload))
+        assertPhotoConsentSupport(record, draft.images.length, consent)
+        let imageIds: number[]
+        try {
+          imageIds = await uploads.prepare()
+        } catch {
+          setSubmitError('사진을 올리지 못했어요. 다시 시도하면 실패한 사진만 올려요.')
+          return
+        }
+        manualAnalysis.submit()
         uploads.submit()
         request = {
           ...payload,
+          imageIds,
           analysisId: record.analysisId,
           material: details.data.material || null,
         }
@@ -302,6 +316,8 @@ export function NewSearchCardPage() {
           {step === 2 && (
             <PhotoFeatureStep
               {...fields}
+              consent={consent}
+              onConsentChange={setPhotoConsent}
               onError={(message) => setErrors((current) => ({ ...current, images: message }))}
             />
           )}
@@ -322,9 +338,10 @@ export function NewSearchCardPage() {
             <AnalysisStep
               {...fields}
               analysis={analysis && !isManualAnalysis(analysis) ? analysis : null}
+              consent={consent}
               material={material}
               onMaterialChange={(value) => {
-                setMaterialOverride(value)
+                setMaterial(value)
                 setErrors((current) => ({ ...current, material: '' }))
               }}
               locked={!!unconfirmed}
@@ -429,7 +446,13 @@ function PhotoFeatureStep({
   errors,
   updateDraft,
   onError,
-}: SearchFieldsProps & { onError: (message: string) => void }) {
+  consent,
+  onConsentChange,
+}: SearchFieldsProps & {
+  onError: (message: string) => void
+  consent: boolean
+  onConsentChange: (value: boolean) => void
+}) {
   const addImages = (files: FileList | null) => {
     if (!files) return
     const selectedFiles = Array.from(files)
@@ -516,6 +539,7 @@ function PhotoFeatureStep({
             ))}
           </ul>
         )}
+        {draft.images.length > 0 && <PhotoConsent checked={consent} onChange={onConsentChange} />}
         <FeatureField draft={draft} errors={errors} updateDraft={updateDraft} />
       </div>
     </>
@@ -538,6 +562,7 @@ function AnalysisStep({
   errors,
   updateDraft,
   analysis,
+  consent,
   material,
   onMaterialChange,
   locked,
@@ -546,6 +571,7 @@ function AnalysisStep({
   onRefresh,
 }: SearchFieldsProps & {
   analysis: SearchCardAnalysis | null
+  consent: boolean
   material: string
   onMaterialChange: (value: string) => void
   locked: boolean
@@ -570,9 +596,21 @@ function AnalysisStep({
           : !analysis
             ? '직접 입력한 내용으로 등록해요. 등록 후에는 경찰 습득물과 자동으로 비교해요.'
             : textOnly && draft.images.length > 0
-              ? '사진은 첨부만 하고 입력한 글만 분석했어요. 아래 내용을 바로 수정할 수 있어요.'
-              : '수색카드에 저장할 내용을 확인하고 바로 수정할 수 있어요.'}
+              ? '입력한 글만 분석했어요. 원하는 제안만 반영해 주세요.'
+              : '원하는 제안만 적용하거나 직접 수정할 수 있어요.'}
       </p>
+      {analysis && (
+        <AnalysisSuggestions
+          key={analysis.analysisId}
+          {...fields}
+          analysis={analysis}
+          material={material}
+          onMaterialChange={onMaterialChange}
+          onRefresh={onRefresh}
+          isRefreshing={isRefreshing}
+          disabled={locked || isSubmitting}
+        />
+      )}
       <fieldset className="search-form search-review-fields" disabled={locked || isSubmitting}>
         <BasicFields {...fields} />
         <SearchInput
@@ -580,70 +618,18 @@ function AnalysisStep({
           value={material}
           error={errors.material}
           maxLength={100}
-          hint={
-            analysis?.materials.length === 1 && material === analysis.materials[0]
-              ? '분석에서 제안한 재질이에요.'
-              : undefined
-          }
           placeholder="예) 가죽"
           onChange={onMaterialChange}
         />
-        {analysis && analysis.materials.length > 1 && (
-          <div className="search-materials">
-            <span>추천 재질</span>
-            {analysis.materials.map((suggestion) => (
-              <button
-                key={suggestion}
-                type="button"
-                onClick={() => onMaterialChange(suggestion)}
-                aria-pressed={material === suggestion}
-              >
-                {suggestion}
-              </button>
-            ))}
-          </div>
-        )}
         <FeatureField {...fields} />
       </fieldset>
       <p className="search-review-location">
         {draft.lostDate} {formatLostTime(draft)} · {draft.placeName}
       </p>
-      {analysis && (
-        <section className="search-analysis-section">
-          <details>
-            <summary>원래 분석 결과 보기</summary>
-            <div className="search-analysis-heading">
-              <h2>{textOnly ? '입력한 글 분석' : '분석 결과'}</h2>
-              <button
-                type="button"
-                disabled={locked || isSubmitting || isRefreshing}
-                onClick={onRefresh}
-                aria-label="최신 분석 결과 불러오기"
-              >
-                <RefreshCw size={16} aria-hidden="true" />
-                {isRefreshing ? '불러오는 중…' : '새로고침'}
-              </button>
-            </div>
-            <dl aria-live="polite">
-              <div>
-                <dt>종류</dt>
-                <dd>{analysis.itemName}</dd>
-              </div>
-              <div>
-                <dt>색상</dt>
-                <dd>{analysis.colors.join(' · ') || '정보 없음'}</dd>
-              </div>
-              <div>
-                <dt>제안 재질</dt>
-                <dd>{analysis.materials.join(' · ') || '정보 없음'}</dd>
-              </div>
-              <div>
-                <dt>특징</dt>
-                <dd>{formatAnalysisFeatures(analysis) || '입력된 특징 없음'}</dd>
-              </div>
-            </dl>
-          </details>
-        </section>
+      {draft.images.length > 0 && (
+        <p className="search-note">
+          사진 {draft.images.length}장 · {consent ? 'AI 사진 분석 동의' : '카드에만 보관'}
+        </p>
       )}
       <p className="search-disclaimer">
         적합도는 물건이 얼마나 비슷한지 보여주는 참고 점수예요. 소유권은 보관기관에서 최종 확인해요.
@@ -694,8 +680,10 @@ function SearchStartedStep({ card }: { card: CreatedSearchCard }) {
 function buildAnalysisPayload(
   draft: SearchCardDraft,
   imageIds: number[],
+  consent: boolean,
 ): SearchCardAnalysisRequest {
   return {
+    photoAnalysisConsent: consent,
     category: draft.category,
     itemName: draft.itemName.trim(),
     color: parseColors(draft.colors),

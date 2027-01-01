@@ -89,3 +89,10 @@
   background: var(--tint);
   border-radius: 13px;
 }
+
+.photo-revoke-notice {
+  margin: 8px 0 0;
+  font-size: 14px;
+  color: var(--secondary);
+  text-wrap: pretty;
+}
