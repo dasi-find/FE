@@ -1,0 +1,79 @@
+.analysis-suggestions {
+  min-width: 0;
+  margin-block: 8px;
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+
+.analysis-suggestions > h2 {
+  margin-bottom: 8px;
+  font-size: 16px;
+}
+
+.analysis-suggestions ul {
+  padding-inline: 14px;
+  border-radius: 16px;
+  background: var(--tint);
+  list-style: none;
+}
+
+.analysis-proposal {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+  padding-block: 12px;
+}
+
+.analysis-proposal + .analysis-proposal {
+  border-top: 1px solid var(--separator);
+}
+
+.analysis-proposal > div:first-child {
+  flex: 1 1 140px;
+  min-width: 0;
+}
+
+.analysis-no-changes,
+.analysis-proposal p {
+  color: var(--secondary);
+}
+
+.analysis-proposal p {
+  display: -webkit-box;
+  margin-top: 3px;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.analysis-proposal .is-proposed,
+.analysis-proposal .is-applied {
+  color: var(--ink);
+  font-weight: 550;
+}
+
+.analysis-proposal svg {
+  margin-right: 3px;
+  color: var(--blue);
+  vertical-align: -2px;
+}
+
+.analysis-choices {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+}
+
+.analysis-choices button {
+  min-height: 44px;
+  max-width: 100%;
+  padding: 6px 13px;
+  border-radius: 13px;
+  background: var(--surface);
+  color: var(--blue);
+  font-size: 15px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}

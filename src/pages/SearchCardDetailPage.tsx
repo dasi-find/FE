@@ -233,6 +233,18 @@ function SearchCardDetailContent({ searchCard }: { searchCard: SearchCardDetail 
           <DetailRow label="색상" value={searchCard.colors.join(' · ') || '정보 없음'} />
           <DetailRow label="브랜드" value={searchCard.brand || '정보 없음'} />
           <DetailRow label="재질" value={searchCard.material || '정보 없음'} />
+          {!!(searchCard.images?.length || searchCard.imageUrls?.length) && (
+            <DetailRow
+              label="사진 분석"
+              value={
+                searchCard.photoAnalysisConsent == null
+                  ? '설정 미확인'
+                  : searchCard.photoAnalysisConsent
+                    ? '동의함'
+                    : '동의하지 않음'
+              }
+            />
+          )}
         </dl>
       </DetailSection>
 

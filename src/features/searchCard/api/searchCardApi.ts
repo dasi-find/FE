@@ -21,6 +21,7 @@ export type LostLocationPayload = {
 }
 
 export type SearchCardAnalysisRequest = {
+  photoAnalysisConsent?: boolean
   category: string
   itemName: string
   color: string[]
@@ -34,6 +35,7 @@ export type SearchCardAnalysisRequest = {
 }
 
 export type SearchCardAnalysis = {
+  photoAnalysisConsentSupported?: boolean
   analysisId: number
   category: string
   itemName: string
@@ -74,6 +76,7 @@ export type SearchCardSummary = {
 }
 
 export type SearchCardDetail = {
+  photoAnalysisConsent?: boolean
   id: number
   itemName: string
   status: SearchCardStatus
@@ -98,6 +101,7 @@ export type SearchCardDetail = {
 }
 
 export type UpdateSearchCardRequest = Omit<CreateSearchCardRequest, 'imageIds'> & {
+  expectedAnalysisId?: number
   // Omit to keep existing attachments. An explicit empty array removes all of them.
   imageIds?: number[]
 }
